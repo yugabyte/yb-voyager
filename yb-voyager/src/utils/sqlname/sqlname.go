@@ -20,6 +20,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/samber/lo"
 	"golang.org/x/exp/slices"
 
@@ -35,6 +36,11 @@ type Identifier struct {
 	Quoted    string
 	Unquoted  string
 	MinQuoted string
+}
+
+// QuoteRawCatalogIdentifier quotes one PostgreSQL-compatible catalog name, treating any quotes in name as literal characters.
+func QuoteRawCatalogIdentifier(name string) string {
+	return pgx.Identifier{name}.Sanitize()
 }
 
 func NewIdentifier(dbType, name string) Identifier {
