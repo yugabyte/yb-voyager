@@ -71,10 +71,15 @@ const QUALIFIED_STEP_EXECUTION_TABLE_NAME = CONTROL_PLANE_SCHEMA + "." + STEP_EX
 const STEP_EXECUTION_ID_COLUMN = "step_execution_id"
 
 const (
-	defaultHeartbeatInterval    = 10 * time.Second
-	stepExecutionCloseTimeout   = 10 * time.Second
-	uniqueViolationSQLState     = "23505"
-	oneRunningPerStepConstraint = "one_running_per_step"
+	defaultHeartbeatInterval  = 10 * time.Second
+	stepExecutionCloseTimeout = 10 * time.Second
+	// The close records the step's outcome, so a brief blip is retried, within a
+	// budget that stays short of a pod's default 30 s termination grace period.
+	stepExecutionCloseAttempts       = 3
+	stepExecutionCloseAttemptTimeout = 3 * time.Second
+	stepExecutionCloseRetryDelay     = time.Second
+	uniqueViolationSQLState          = "23505"
+	oneRunningPerStepConstraint      = "one_running_per_step"
 )
 
 type stepExecution struct {
@@ -417,15 +422,12 @@ func (cp *YugabyteDB) CloseStep(runErr error) error {
 	// Before the close: a heartbeat that then matches 0 rows is seeing our own
 	// close, not a cancel, and must not report the step as lost.
 	a.stopHeartbeatLocked()
-	ctx, cancel := context.WithTimeout(context.Background(), stepExecutionCloseTimeout)
-	defer cancel()
-	var tag pgconn.CommandTag
-	var err error
-	if runErr == nil {
-		tag, err = a.pool.Exec(ctx, closeStepExecutionSQL("'succeeded'", "NULL"), a.id)
-	} else {
-		tag, err = a.pool.Exec(ctx, closeStepExecutionSQL("'failed'", "$2"), a.id, runErr.Error())
-	}
+	tag, err := retryClose(func(ctx context.Context) (pgconn.CommandTag, error) {
+		if runErr == nil {
+			return a.pool.Exec(ctx, closeStepExecutionSQL("'succeeded'", "NULL"), a.id)
+		}
+		return a.pool.Exec(ctx, closeStepExecutionSQL("'failed'", "$2"), a.id, runErr.Error())
+	}, stepExecutionCloseRetryDelay)
 	if err != nil {
 		return fmt.Errorf("close step execution %d: %w", a.id, err)
 	}
@@ -433,6 +435,26 @@ func (cp *YugabyteDB) CloseStep(runErr error) error {
 		return goerrors.Errorf("close step execution %d: it is no longer running", a.id)
 	}
 	return nil
+}
+
+// retryClose runs the guarded close until it succeeds or the attempts run out.
+// 0 rows is a success here: the guard keeps whoever closed it first final.
+func retryClose(closeOnce func(ctx context.Context) (pgconn.CommandTag, error), delay time.Duration) (pgconn.CommandTag, error) {
+	var tag pgconn.CommandTag
+	var err error
+	for attempt := 1; attempt <= stepExecutionCloseAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), stepExecutionCloseAttemptTimeout)
+		tag, err = closeOnce(ctx)
+		cancel()
+		if err == nil {
+			return tag, nil
+		}
+		log.Warnf("Closing the step execution failed (attempt %d of %d): %v", attempt, stepExecutionCloseAttempts, err)
+		if attempt < stepExecutionCloseAttempts {
+			time.Sleep(delay)
+		}
+	}
+	return tag, err
 }
 
 func closeStepExecutionSQL(status, errorMessage string) string {
