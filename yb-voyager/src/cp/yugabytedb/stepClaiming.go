@@ -86,7 +86,7 @@ type stepExecution struct {
 	pool *pgxpool.Pool
 	stop chan struct{}
 
-	// mu guards closed and doneErr.
+	// mu guards closed, heartbeatStopped and doneErr.
 	mu               sync.Mutex
 	closed           bool
 	heartbeatStopped bool
@@ -315,7 +315,7 @@ func (cp *YugabyteDB) claimStepInTx(pool *pgxpool.Pool, migrationID uuid.UUID, s
 	defer cancel()
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("claim step %s: begin transaction: %w", step, err)
+		return 0, fmt.Errorf("begin transaction: %w", err)
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
@@ -333,7 +333,7 @@ func (cp *YugabyteDB) claimStepInTx(pool *pgxpool.Pool, migrationID uuid.UUID, s
 		return 0, goerrors.Errorf("step %s is not planned for operation %s", step, cp.claimingEnv.operationID)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("claim step %s: find planned step: %w", step, err)
+		return 0, fmt.Errorf("find planned step: %w", err)
 	}
 	if operationMigrationID != migrationID {
 		return 0, goerrors.Errorf("operation %s belongs to migration %s, not migration %s",
@@ -356,10 +356,10 @@ func (cp *YugabyteDB) claimStepInTx(pool *pgxpool.Pool, migrationID uuid.UUID, s
 		return 0, goerrors.Errorf("step %s of migration %s is already running", step, migrationID)
 	}
 	if err != nil {
-		return 0, fmt.Errorf("claim step %s: insert step execution: %w", step, err)
+		return 0, fmt.Errorf("insert step execution: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("claim step %s: commit: %w", step, err)
+		return 0, fmt.Errorf("commit: %w", err)
 	}
 	return id, nil
 }
@@ -395,9 +395,10 @@ func (cp *YugabyteDB) heartbeatStepExecution(a *stepExecution, onLost func(err e
 	}
 }
 
-// CloseStep closes the held step execution: succeeded when runErr is nil and the
-// step's own done event was recorded, failed otherwise. It does nothing when no step execution is held or it
-// is already closed, so both the normal and the exit path can call it.
+// CloseStep closes the held step execution: failed when runErr is set or the step's
+// own done event failed to write, succeeded otherwise. It does nothing when no step
+// execution is held, it is joined, or it is already closed, so both the normal and the
+// exit path can call it.
 func (cp *YugabyteDB) CloseStep(runErr error) error {
 	cp.stepExecutionMu.Lock()
 	a := cp.stepExecution

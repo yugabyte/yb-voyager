@@ -50,7 +50,7 @@ func resetCmdAndEnvVars(cmd *cobra.Command) {
 	cmd.PreRun = func(cmd *cobra.Command, args []string) {}
 	cmd.PostRun = func(cmd *cobra.Command, args []string) {}
 	rootCmd.PersistentPostRun = func(cmd *cobra.Command, args []string) {}
-	// PersistentPreRun now claims a step through controlPlane, and with ErrExit ignored a failed setControlPlane leaves it nil.
+	// PersistentPreRun calls controlPlane.ClaimStep; with ErrExit stubbed, a failed setControlPlane would leave controlPlane nil.
 	controlPlane = noopcp.New()
 	// go through all the env vars in confParamEnvVarPairs and unset them
 	for _, envVar := range confParamEnvVarPairs {

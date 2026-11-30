@@ -17,7 +17,8 @@ package yugabytedb
 
 import controlPlane "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 
-// The step each migration event type reports. Its done event closes the step execution.
+// The step each migration event type reports; a failed write of the held step's own
+// done event makes its close failed.
 var stepForEventType = map[string]string{
 	"ASSESS MIGRATION": controlPlane.STEP_ASSESS_MIGRATION,
 	"EXPORT SCHEMA":    controlPlane.STEP_EXPORT_SCHEMA,

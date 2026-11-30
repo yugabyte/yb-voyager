@@ -126,9 +126,9 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - The assessment that `export schema` may run first is a child process (`assess-migration`) that joins the parent's step execution (section 2): its rows are stamped with the parent's id, and it never claims, heartbeats or closes. The parent's heartbeat keeps the lease.
 - For steps with no done entry (`finalize-schema`, `end-migration`), and for a success exit where the done event was never sent (for example `export schema` finding the schema already exported), the close is the same: `succeeded` at command end.
 - Close sites, all through `ControlPlane.CloseStep`:
-  - Success: `PersistentPostRun`, which runs only when the command returned normally. It calls `Finalize` first so every queued event is written, then `CloseStep(nil)`.
+  - Success: `PersistentPostRun`, which runs only when the command returned normally. It calls `finalizeAndCloseStep`: `Finalize` first so every queued event is written, then `CloseStep(nil)`, or `CloseStep("interrupted by a signal")` when a SIGINT/SIGTERM was received, since an interrupted command can also return normally.
   - Failure: an exit handler registered right after a successful claim. It closes with the command's error, or "command was interrupted before it completed" when there is none. It is a handler of its own, not part of the callhome handler, so its position among the exit handlers does not matter: `CloseStep` is idempotent, and on a successful run `PersistentPostRun` has already closed.
-  - `export data` finding no tables to export: it exits with `os.Exit(0)`, which skips `PersistentPostRun` and the exit handlers, so it calls `Finalize` and then `CloseStep(nil)` itself.
+  - `export data` finding no tables to export: it exits with `os.Exit(0)`, which skips `PersistentPostRun` and the exit handlers, so it calls `finalizeAndCloseStep` itself.
 
 ## 8. Stamping
 

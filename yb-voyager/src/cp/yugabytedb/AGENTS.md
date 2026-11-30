@@ -64,6 +64,13 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **Step claiming: a done event dropped before the publisher is lost.** A full
   event channel, a non-string assessment report or a marshal failure drops it
   before it is sent, so the step closes `succeeded` with no done entry.
+- **Step claiming: a killed process leaves its row `running`.** Nothing in
+  Voyager closes it, so a rerun fails with "already running" until the
+  controller closes it. Exit paths that bypass `atexit` (`os.Exit` in a
+  signal-free goroutine) are the same.
+- **Step claiming: a failed done-event write exits 0.** The step execution is
+  closed `failed`, but the command's exit status is unchanged, since the
+  write is async.
 - **No connect deadline on the control plane pools.** Both pings use no
   timeout; an unresponsive host fails the command only after the OS connect
   timeout (about 2 minutes).
@@ -100,10 +107,3 @@ Full design: `design-specs/cp-step-claiming.md`.
   directions. The schema doc lists both without saying so.
 - **`SCHEMA_ANALYSIS_PAYLOAD_VERSION` is bumped by hand** when
   `utils.SchemaReport` changes shape; nothing checks it.
-- **Step claiming: a killed process leaves its row `running`.** Nothing in
-  Voyager closes it, so a rerun fails with "already running" until the
-  controller closes it. Exit paths that bypass `atexit` (`os.Exit` in a
-  signal-free goroutine) are the same.
-- **Step claiming: a failed done-event write exits 0.** The step execution is
-  closed `failed`, but the command's exit status is unchanged, since the
-  write is async.
