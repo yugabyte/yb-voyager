@@ -250,19 +250,24 @@ Refer to docs (https://docs.yugabyte.com/preview/migrate/) for more details like
 			lockFile.Unlock()
 		}
 		if shouldRunPersistentPreRun(cmd) {
-			controlPlane.Finalize()
-			// A command interrupted by a signal returns normally too, racing the
-			// exit handler's failed close; it must not be recorded as succeeded.
-			var runErr error
-			if ProcessShutdownRequested.Load() {
-				runErr = goerrors.Errorf("interrupted by a signal")
-			}
-			if err := controlPlane.CloseStep(runErr); err != nil {
-				log.Errorf("Could not close the control plane step execution: %v", err)
-			}
+			finalizeAndCloseStep()
 		}
 		atexit.Exit(0)
 	},
+}
+
+// finalizeAndCloseStep writes the queued control plane events, then closes the step.
+func finalizeAndCloseStep() {
+	controlPlane.Finalize()
+	// A command interrupted by a signal returns normally too, racing the exit
+	// handler's failed close; it must not be recorded as succeeded.
+	var runErr error
+	if ProcessShutdownRequested.Load() {
+		runErr = goerrors.Errorf("interrupted by a signal")
+	}
+	if err := controlPlane.CloseStep(runErr); err != nil {
+		log.Errorf("Could not close the control plane step execution: %v", err)
+	}
 }
 
 func closeStepOnExit() {

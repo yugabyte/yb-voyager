@@ -2653,10 +2653,7 @@ func handleEmptyTableListForExport(finalTableList []sqlname.NameTuple) {
 		DataFileList: make([]*datafile.FileEntry, 0),
 	}
 	dfd.Save()
-	controlPlane.Finalize()
-	if err := controlPlane.CloseStep(nil); err != nil {
-		log.Errorf("Could not close the control plane step attempt: %v", err)
-	}
+	finalizeAndCloseStep()
 	os.Exit(0)
 }
 
