@@ -31,6 +31,7 @@ import (
 	"github.com/samber/lo"
 	log "github.com/sirupsen/logrus"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/migassessment"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/query/queryissue"
@@ -159,7 +160,7 @@ END $$;`)
 	// running the command
 	_, err = testutils.RunVoyagerCommand(postgresContainer, "assess-migration", []string{
 		"--source-db-schema", "test_schema", // overriding the flag value
-		"--iops-capture-interval", "20",     // Increased for better test reliability
+		"--iops-capture-interval", "20", // Increased for better test reliability
 		"--export-dir", exportDir,
 		"--yes",
 	}, doDuringCmd, false)
@@ -446,29 +447,29 @@ func Test_AssessMigration_RecommendedSQL_Datatypes(t *testing.T) {
 	testutils.FatalIfError(t, err, "failed to parse assessment report")
 
 	indexToDataType := map[string]string{
-		"idx_mf_c_text":        "text",
-		"idx_mf_c_char":        "character",
-		"idx_mf_c_varchar":     "character varying",
-		"idx_mf_c_int":         "integer",
-		"idx_mf_c_int2":        "int2",
-		"idx_mf_c_int8":        "int8",
-		"idx_mf_c_numeric":     "numeric",
-		"idx_mf_c_real":        "real",
-		"idx_mf_c_float8":      "float8",
-		"idx_mf_c_bool":        "boolean",
-		"idx_mf_c_date":        "date",
-		"idx_mf_c_timestamp":   "timestamp",
-		"idx_mf_c_timestamptz": "timestamptz",
-		"idx_mf_c_uuid":        "uuid",
-		"idx_mf_c_jsonb":       "jsonb",
-		"idx_mf_c_bytea":       "bytea",
-		"idx_mf_c_money":       "money",
-		"idx_mf_c_text_array":  "text[]",
-		"idx_mf_c_time":        "time without time zone",
-		"idx_mf_c_serial":      "integer",
-		"idx_mf_c_smallserial": "smallint",
-		"idx_mf_c_bigserial":        "bigint",
-		"idx_mf_c_case_sensitive_text":   "text",
+		"idx_mf_c_text":                "text",
+		"idx_mf_c_char":                "character",
+		"idx_mf_c_varchar":             "character varying",
+		"idx_mf_c_int":                 "integer",
+		"idx_mf_c_int2":                "int2",
+		"idx_mf_c_int8":                "int8",
+		"idx_mf_c_numeric":             "numeric",
+		"idx_mf_c_real":                "real",
+		"idx_mf_c_float8":              "float8",
+		"idx_mf_c_bool":                "boolean",
+		"idx_mf_c_date":                "date",
+		"idx_mf_c_timestamp":           "timestamp",
+		"idx_mf_c_timestamptz":         "timestamptz",
+		"idx_mf_c_uuid":                "uuid",
+		"idx_mf_c_jsonb":               "jsonb",
+		"idx_mf_c_bytea":               "bytea",
+		"idx_mf_c_money":               "money",
+		"idx_mf_c_text_array":          "text[]",
+		"idx_mf_c_time":                "time without time zone",
+		"idx_mf_c_serial":              "integer",
+		"idx_mf_c_smallserial":         "smallint",
+		"idx_mf_c_bigserial":           "bigint",
+		"idx_mf_c_case_sensitive_text": "text",
 	}
 
 	mfIssues := lo.Filter(report.Issues, func(issue AssessmentIssue, _ int) bool {
@@ -503,7 +504,7 @@ func Test_AssessMigration_RecommendedSQL_Datatypes(t *testing.T) {
 
 		_, err = ybConn.Exec(recommendedSQL)
 
-	    // check for array type and unsupported index datatypes
+		// check for array type and unsupported index datatypes
 		if slices.Contains(queryissue.UnsupportedIndexDatatypes, dataType) || strings.HasSuffix(dataType, "[]") {
 			if assert.Errorf(t, err, "expected recommended SQL to fail for unsupported datatype index %s: %s", objectName, recommendedSQL) {
 				assert.Contains(t, strings.ToLower(err.Error()), "not yet supported", "unexpected error for unsupported datatype index %s", objectName)
@@ -597,6 +598,74 @@ func Test_AssessMigration_RecommendedSQL_MultipleIssues(t *testing.T) {
 
 	_, err = ybConn.Exec(freqRecommended)
 	assert.NoErrorf(t, err, "recommended SQL failed to compile in YugabyteDB: %s", freqRecommended)
+}
+
+func Test_AssessMigration_InheritedTablesAfterAnalyze(t *testing.T) {
+	exportDir = testutils.CreateTempExportDir()
+	defer testutils.RemoveTempExportDir(exportDir)
+
+	postgresContainer := testcontainers.NewTestContainer("postgresql", nil)
+	err := postgresContainer.Start(context.Background())
+	require.NoError(t, err, "failed to start postgres container")
+
+	// ANALYZE on an INHERITS parent writes two pg_stats rows per column (inherited=f and inherited=t),
+	// which used to break assess-migration's column-statistics gathering.
+	postgresContainer.ExecuteSqls(
+		`CREATE SCHEMA test_schema;`,
+		`CREATE TABLE test_schema.basic_table (
+			id SERIAL PRIMARY KEY,
+			value TEXT
+		);`,
+		`INSERT INTO test_schema.basic_table (value)
+		SELECT md5(i::text) FROM generate_series(1, 1000) AS i;`,
+		`CREATE TABLE test_schema.parent_table (
+			id INT,
+			name TEXT
+		);`,
+		`CREATE TABLE test_schema.child_table (
+			extra TEXT
+		) INHERITS (test_schema.parent_table);`,
+		`INSERT INTO test_schema.parent_table (id, name)
+		SELECT i, 'parent_' || i FROM generate_series(1, 500) AS i;`,
+		`INSERT INTO test_schema.child_table (id, name, extra)
+		SELECT i, 'child_' || i, md5(i::text) FROM generate_series(501, 1500) AS i;`,
+		// The INSERT counts are still pending in this backend (flushed at most once a second) and would
+		// be added on top of ANALYZE's n_live_tup when the connection closes, doubling the row counts.
+		`SELECT pg_stat_force_next_flush();`,
+		`ANALYZE;`)
+
+	defer postgresContainer.ExecuteSqls(
+		`DROP SCHEMA test_schema CASCADE;`)
+
+	_, err = testutils.RunVoyagerCommand(postgresContainer, "assess-migration", []string{
+		"--source-db-schema", "test_schema",
+		"--iops-capture-interval", "0",
+		"--export-dir", exportDir,
+		"--yes",
+	}, nil, false)
+	require.NoError(t, err, "assess-migration failed on a schema with inherited tables after ANALYZE")
+
+	assessmentReportPath := filepath.Join(exportDir, "assessment", "reports", fmt.Sprintf("%s.json", ASSESSMENT_FILE_NAME))
+	report, err := ParseJSONToAssessmentReport(assessmentReportPath)
+	require.NoError(t, err, "failed to parse json report file %q", assessmentReportPath)
+	require.NotNil(t, report.TableIndexStats)
+
+	actualTableRowCounts := make(map[string]int64)
+	for _, stat := range *report.TableIndexStats {
+		if stat.IsIndex {
+			continue
+		}
+		require.NotNil(t, stat.RowCount, "row count missing for table %s.%s", stat.SchemaName, stat.ObjectName)
+		actualTableRowCounts[stat.SchemaName+"."+stat.ObjectName] = *stat.RowCount
+	}
+
+	// The parent's row count covers only its own rows; the child's rows are reported on the child.
+	expectedTableRowCounts := map[string]int64{
+		"test_schema.basic_table":  1000,
+		"test_schema.parent_table": 500,
+		"test_schema.child_table":  1000,
+	}
+	assert.Equal(t, expectedTableRowCounts, actualTableRowCounts)
 }
 
 func getRecommendedSQLFromAssessmentIssue(issue AssessmentIssue) (string, bool) {
