@@ -498,7 +498,7 @@ func saveDataMigrationReport(msr *metadb.MigrationStatusRecord, includeIteration
 		strCmd += " --include-detailed-iterations-stats true"
 	}
 	liveMigrationReportCmd := exec.Command("bash", "-c", strCmd)
-	liveMigrationReportCmd.Env = append(os.Environ(), passwordsEnvVars...)
+	liveMigrationReportCmd.Env = append(controlPlane.ChildProcessEnv(os.Environ(), false), passwordsEnvVars...)
 
 	saveCommandGeneratedReport(liveMigrationReportCmd, "data migration report", "data-migration-report", dataMigrationReportPath)
 }
@@ -512,6 +512,7 @@ func saveDataExportReport() {
 	utils.PrintAndLogf("saving data export report...")
 	strCmd := fmt.Sprintf("yb-voyager export data status --export-dir %s --output-format json", exportDir)
 	exportDataStatusCmd := exec.Command("bash", "-c", strCmd)
+	exportDataStatusCmd.Env = controlPlane.ChildProcessEnv(os.Environ(), false)
 	saveCommandGeneratedReport(exportDataStatusCmd, "export data status", "export-data-status-report", exportDataReportFilePath)
 }
 
@@ -534,6 +535,7 @@ func saveDataImportReport(msr *metadb.MigrationStatusRecord) {
 	utils.PrintAndLogf("saving data import report...")
 	strCmd := fmt.Sprintf("yb-voyager import data status --export-dir %s --output-format json", exportDir)
 	importDataStatusCmd := exec.Command("bash", "-c", strCmd)
+	importDataStatusCmd.Env = controlPlane.ChildProcessEnv(os.Environ(), false)
 	saveCommandGeneratedReport(importDataStatusCmd, "import data status", "import-data-status-report", importDataReportFilePath)
 }
 

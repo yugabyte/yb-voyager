@@ -2653,6 +2653,7 @@ func handleEmptyTableListForExport(finalTableList []sqlname.NameTuple) {
 		DataFileList: make([]*datafile.FileEntry, 0),
 	}
 	dfd.Save()
+	finalizeAndCloseStep()
 	os.Exit(0)
 }
 
