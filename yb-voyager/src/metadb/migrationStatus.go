@@ -203,27 +203,28 @@ func (m *MetaDB) InitMigrationStatusRecord(cfgFile string) error {
 // not a valid UUID, an error is returned instead of silently falling back, so that an
 // external caller relying on this UUID for correlation is notified of the bad value.
 func externalOrNewMigrationUUID() (string, error) {
-	external, err := ExternalMigrationUUID()
+	external, set, err := ExternalMigrationUUID()
 	if err != nil {
 		return "", err
 	}
-	if external == uuid.Nil {
+	if !set {
 		return uuid.New().String(), nil
 	}
 	return external.String(), nil
 }
 
-// ExternalMigrationUUID returns the UUID in YB_VOYAGER_MIGRATION_UUID, or uuid.Nil when it is unset.
-func ExternalMigrationUUID() (uuid.UUID, error) {
+// ExternalMigrationUUID returns the UUID in YB_VOYAGER_MIGRATION_UUID; set is false when
+// the variable is unset.
+func ExternalMigrationUUID() (id uuid.UUID, set bool, err error) {
 	envVal := os.Getenv(MigrationUUIDEnvVarName)
 	if envVal == "" {
-		return uuid.Nil, nil
+		return uuid.Nil, false, nil
 	}
 	migrationUUID, err := uuid.Parse(envVal)
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("invalid %s=%q: %w", MigrationUUIDEnvVarName, envVal, err)
+		return uuid.Nil, true, fmt.Errorf("invalid %s=%q: %w", MigrationUUIDEnvVarName, envVal, err)
 	}
-	return migrationUUID, nil
+	return migrationUUID, true, nil
 }
 
 func (msr *MigrationStatusRecord) IsSnapshotExportedViaDebezium() bool {

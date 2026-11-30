@@ -33,8 +33,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	log "github.com/sirupsen/logrus"
 	controlPlane "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
-
-	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 )
 
 // See design-specs/cp-step-claiming.md.
@@ -254,7 +252,7 @@ func (cp *YugabyteDB) ClaimStep(migrationUUID func() (uuid.UUID, error), step st
 
 func (cp *YugabyteDB) claimStep(migrationID uuid.UUID, step string, onLost func(err error)) error {
 	if cp.claimingEnv.mode == stepClaimingClaim && migrationID == uuid.Nil {
-		return goerrors.Errorf("migration id unknown: %s is not set and the migration has no status record", metadb.MigrationUUIDEnvVarName)
+		return goerrors.Errorf("migration id is the nil UUID")
 	}
 	cp.stepExecutionMu.Lock()
 	defer cp.stepExecutionMu.Unlock()

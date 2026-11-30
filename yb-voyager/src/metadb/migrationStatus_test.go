@@ -38,6 +38,17 @@ func TestInitMigrationStatusRecordMigrationUUID(t *testing.T) {
 		assert.Equal(t, externalUUID, record.MigrationUUID)
 	})
 
+	t.Run("uses the nil UUID from environment as given", func(t *testing.T) {
+		t.Setenv(MigrationUUIDEnvVarName, uuid.Nil.String())
+		mdb := newTestMetaDB(t)
+
+		require.NoError(t, mdb.InitMigrationStatusRecord("config.yaml"))
+		record, err := mdb.GetMigrationStatusRecord()
+		require.NoError(t, err)
+		require.NotNil(t, record)
+		assert.Equal(t, uuid.Nil.String(), record.MigrationUUID)
+	})
+
 	t.Run("generates UUID when environment is absent", func(t *testing.T) {
 		t.Setenv(MigrationUUIDEnvVarName, "")
 		mdb := newTestMetaDB(t)

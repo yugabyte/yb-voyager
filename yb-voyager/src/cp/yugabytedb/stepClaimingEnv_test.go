@@ -97,7 +97,7 @@ func TestClaimStepWithoutMigrationID(t *testing.T) {
 		controlPlane := New("")
 		controlPlane.claimingEnv = stepClaimingEnv{mode: stepClaimingClaim, operationID: uuid.New()}
 		err := controlPlane.ClaimStep(func() (uuid.UUID, error) { return uuid.Nil, nil }, "export-schema", nil)
-		assert.ErrorContains(t, err, "migration id unknown: YB_VOYAGER_MIGRATION_UUID is not set")
+		assert.ErrorContains(t, err, "migration id is the nil UUID")
 	})
 	t.Run("claim mode reports a migration id that cannot be resolved", func(t *testing.T) {
 		controlPlane := New("")

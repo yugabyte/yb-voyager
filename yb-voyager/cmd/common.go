@@ -741,7 +741,7 @@ func retrieveMigrationUUID() error {
 }
 
 // stepClaimMigrationUUID is the migration id to claim a step for: the one in the
-// migration status record if there is one, else YB_VOYAGER_MIGRATION_UUID, else uuid.Nil.
+// migration status record if there is one, else YB_VOYAGER_MIGRATION_UUID.
 func stepClaimMigrationUUID() (uuid.UUID, error) {
 	if metaDB != nil {
 		msr, err := metaDB.GetMigrationStatusRecord()
@@ -756,7 +756,14 @@ func stepClaimMigrationUUID() (uuid.UUID, error) {
 			return id, nil
 		}
 	}
-	return metadb.ExternalMigrationUUID()
+	id, set, err := metadb.ExternalMigrationUUID()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if !set {
+		return uuid.Nil, goerrors.Errorf("migration id unknown: %s is not set and the migration has no status record", metadb.MigrationUUIDEnvVarName)
+	}
+	return id, nil
 }
 
 func nameContainsCapitalLetter(name string) bool {
