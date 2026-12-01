@@ -198,7 +198,7 @@ main() {
 	step "Archive Changes."
 	archive_changes &
 
-	wait_for_string_in_file "${EXPORT_DIR}/logs/yb-voyager-import-data.log" "streaming changes to" 300 "Wait for identity columns flip and streaming start"
+	wait_for_string_in_file "${EXPORT_DIR}/logs/yb-voyager-import-data.log" "streaming changes to"
 
 	step "Import remaining schema (FK, index, and trigger) and Refreshing MViews if present."
 	finalize_schema_post_data_import
