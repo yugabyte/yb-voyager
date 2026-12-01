@@ -193,7 +193,7 @@ main() {
 	# Note: We cannot use 'import data status' or 'get data-migration-report' commands for this purpose because:
 	# 1. 'import data status' is designed for offline migration and returns exit code 1 in live migration mode
 	# 2. 'get data-migration-report' is for final reporting but doesn't indicate snapshot completion status
-	wait_for_string_in_file "${EXPORT_DIR}/logs/yb-voyager-import-data.log" "streaming changes to"
+	wait_for_string_in_file "${EXPORT_DIR}/logs/yb-voyager-import-data.log" "streaming changes to" "" "Wait for identity columns flip and streaming start"
 
 	step "Import remaining schema (FK, index, and trigger) and Refreshing MViews if present."
 	finalize_schema_post_data_import

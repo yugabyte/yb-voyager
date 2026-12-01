@@ -223,7 +223,7 @@ main() {
 	# Updating the trap command to include the ff setup
 	trap "kill_process -${exp_pid} ; kill_process -${imp_pid} ; kill_process -${ffs_pid} ; kill_process -${archive_changes_pid}; exit 1" SIGINT SIGTERM EXIT SIGSEGV SIGHUP
 
-	wait_for_string_in_file "${EXPORT_DIR}/logs/yb-voyager-import-data.log" "streaming changes to"
+	wait_for_string_in_file "${EXPORT_DIR}/logs/yb-voyager-import-data.log" "streaming changes to" "" "Wait for identity columns flip and streaming start"
 	wait_for_string_in_file "${EXPORT_DIR}/logs/yb-voyager-import-data-to-source-replica.log" "snapshot data import complete"
 
 	step "Import remaining schema (FK, index, and trigger) and Refreshing MViews if present."
