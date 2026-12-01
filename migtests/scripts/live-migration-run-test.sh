@@ -189,7 +189,7 @@ main() {
 	archive_changes &
 
 
-	# Note: For Live migration snapshot completion detection
+	# Note: For detecting that import data reached the streaming phase
 	# Note: We cannot use 'import data status' or 'get data-migration-report' commands for this purpose because:
 	# 1. 'import data status' is designed for offline migration and returns exit code 1 in live migration mode
 	# 2. 'get data-migration-report' is for final reporting but doesn't indicate snapshot completion status
