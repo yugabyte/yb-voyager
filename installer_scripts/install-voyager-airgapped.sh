@@ -100,6 +100,7 @@ main() {
 	os=$(uname -s)
 	case ${os} in
 		"Linux")
+			dist=$(cat /etc/os-release | grep -w NAME | awk -F'=' '{print $2}' | tr -d '"')
 			get_passed_options
 			# Proceed to distribution check.
 			;;
@@ -110,7 +111,6 @@ main() {
 	esac
 
 	# Linux
-	dist=$(cat /etc/os-release | grep -w NAME | awk -F'=' '{print $2}' | tr -d '"')
 	case ${dist} in
 		"CentOS Stream")
 			centos_main
@@ -386,7 +386,7 @@ get_passed_options() {
                 echo "  -m, --mysql-only               Install and check only MySQL source related voyager dependencies."
                 echo "  -o, --oracle-only              Install and check only Oracle source related voyager dependencies."
                 echo ""
-                echo "On ARM (aarch64) machines, only PostgreSQL source databases are supported: --pg-only is required, and --mysql-only / --oracle-only are not available."
+                echo "On ARM (aarch64), only RHEL-family distributions and PostgreSQL source databases are supported: --pg-only is required, and --mysql-only / --oracle-only are not available."
                 PRINT_DEPENDENCIES="true"
                 shift
                 ;;
@@ -407,6 +407,11 @@ get_passed_options() {
     # Oracle Instant Client and perl-DBD-Oracle are not available for aarch64, and the
     # MySQL/Oracle tooling (ora2pg, cpan modules, perl-DBD-MySQL) is not supported there yet.
     if [[ "$(uname -m)" == "aarch64" ]]; then
+        # ubuntu_main installs only the amd64 .deb, so on ARM it would fail after debezium is already installed.
+        if [[ "$dist" == "Ubuntu" ]]; then
+            echo -e "\e[31mERROR: On ARM (aarch64), yb-voyager airgapped install is supported only on RHEL-family distributions (RHEL, CentOS, AlmaLinux, Rocky Linux, Oracle Linux). Ubuntu on ARM is not supported yet.\e[0m"
+            exit 1
+        fi
         if (( MYSQL_ONLY == 1 || ORACLE_ONLY == 1 )); then
             echo -e "\e[31mERROR: Only PostgreSQL source databases are supported on ARM (aarch64). MySQL and Oracle are not supported yet.\e[0m"
             exit 1
