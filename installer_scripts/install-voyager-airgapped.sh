@@ -112,25 +112,7 @@ main() {
 
 	# Linux
 	case ${dist} in
-		"CentOS Stream")
-			centos_main
-			;;
-		"CentOS Linux")
-			centos_main
-			;;
-		"AlmaLinux")
-			centos_main
-			;;
-		"Red Hat Enterprise Linux")
-			centos_main
-			;;
-		"Red Hat Enterprise Linux Server")
-			centos_main
-			;;
-		"Oracle Linux Server")
-			centos_main
-			;;
-		"Rocky Linux")
+		"CentOS Stream"|"CentOS Linux"|"AlmaLinux"|"Red Hat Enterprise Linux"|"Red Hat Enterprise Linux Server"|"Oracle Linux Server"|"Rocky Linux")
 			centos_main
 			;;
 		"Ubuntu")
