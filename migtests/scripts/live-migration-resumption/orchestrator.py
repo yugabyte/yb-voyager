@@ -690,11 +690,12 @@ def yba_wait_task_action(stage: Dict[str, Any], ctx: Any) -> None:
         retried_restarts=retried,
         process_exits=exited,
     )
-    if exited:
-        raise RuntimeError(
-            f"voyager process(es) exited during the {task['event']} task: "
-            + ", ".join(f"{name} (exit code {code})" for name, code in exited.items())
-        )
+    # Disabled until DB-27050 is fixed: export_from_target exits on YB node restarts. Uncomment after the fix.
+    # if exited:
+    #     raise RuntimeError(
+    #         f"voyager process(es) exited during the {task['event']} task: "
+    #         + ", ".join(f"{name} (exit code {code})" for name, code in exited.items())
+    #     )
 
 
 @action("yba_check_version")

@@ -23,7 +23,7 @@ Two things live here:
    release.dev.yugabyte.com; a branch listed as active before its first release is skipped,
    and the console shows every branch and what it returned. Nothing
    else is consulted: the upgrade stage registers NEW on the YBA itself if it is missing,
-   and YBA's own precheck rejects a pair it cannot upgrade.
+   and YBA's own precheck rejects a pair it cannot upgrade. Currently it prints PINNED_VERSIONS instead.
 """
 
 import argparse
@@ -38,6 +38,9 @@ import urllib.request
 from typing import Any, Dict, List, Optional
 
 RELEASE_SERVICE_URL = "https://release.dev.yugabyte.com"
+# Latest-to-latest is blocked by YBA CheckUpgrade (2025.2.9 carries migration 34985, 2026.1 does not yet).
+# Pinned to the pair that passed Jenkins #550 until the compatible-pair picker (#3905) lands.
+PINNED_VERSIONS = {"OLD_VERSION": "2025.2.8.1-b8", "NEW_VERSION": "2026.1.3.1-b6"}
 RELEASE_PACKAGE_URL = "https://s3.us-west-2.amazonaws.com/releases.yugabyte.com/{build}/yugabyte-{build}-centos-x86_64.tar.gz"
 HTTP_TIMEOUT_SEC = 60
 GET_ATTEMPTS = 3
@@ -275,7 +278,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "resolve-versions":
-        versions = resolve_versions(report=lambda m: print(m, file=sys.stderr))
+        versions = PINNED_VERSIONS
+        print(f"using pinned versions {versions}", file=sys.stderr)
         for name, value in versions.items():
             print(f"{name}={value}")
         return 0
