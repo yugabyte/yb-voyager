@@ -161,7 +161,7 @@ jobs:
           df -h /
       
       - name: Set up gotestfmt
-        uses: GoTestTools/gotestfmt-action@v2
+        uses: GoTestTools/gotestfmt-action@v2.2.0
   
       - name: Run failpoint tests (${{ matrix.group_name }})
         env:
