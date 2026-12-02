@@ -33,6 +33,8 @@ jobs:
       golangci_lint_version: ${{ steps.extract-versions.outputs.golangci_lint_version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Extracting versions from central registry
         id: extract-versions
         run: |
