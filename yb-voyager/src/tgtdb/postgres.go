@@ -1198,7 +1198,7 @@ func (pg *TargetPostgreSQL) alterColumns(tableColumnsMap *utils.StructMap[sqlnam
 	return tableColumnsMap.IterKV(func(table sqlname.NameTuple, columns []string) (bool, error) {
 		batch := pgx.Batch{}
 		for _, column := range columns {
-			query := fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s %s`, table.ForUserQuery(), column, alterAction)
+			query := fmt.Sprintf(`ALTER TABLE %s ALTER COLUMN %s %s`, table.ForUserQuery(), sqlname.QuoteRawCatalogIdentifier(column), alterAction)
 			batch.Queue(query)
 		}
 
