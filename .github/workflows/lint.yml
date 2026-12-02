@@ -39,8 +39,13 @@ jobs:
         with:
           go-version: ${{ needs.prepare-versions.outputs.go_version }}
 
+      # install.sh as of the v2.13.2 tag, with its hash. The script checks the archive
+      # it downloads itself, so a linter bump in ci-config.json needs no change here.
       - name: Install golangci-lint
-        run: curl -sSfL https://raw.githubusercontent.com/golangci/golangci-lint/HEAD/install.sh | sh -s -- -b "$(go env GOPATH)/bin" ${{ needs.prepare-versions.outputs.golangci_lint_version }}
+        env:
+          INSTALLER_COMMIT: 27774aaf853a4fd21f1dd5e69439459dc1b26e68
+          INSTALLER_SHA256: 1022ddb4d87ed252350ed03fc9677e250a4ae95cc6bcd4658c2a20a8a23d390f
+        run: curl -sSfL "https://raw.githubusercontent.com/golangci/golangci-lint/${INSTALLER_COMMIT}/install.sh" -o "$RUNNER_TEMP/install.sh" && echo "${INSTALLER_SHA256}  $RUNNER_TEMP/install.sh" | sha256sum -c - && sh "$RUNNER_TEMP/install.sh" -b "$(go env GOPATH)/bin" ${{ needs.prepare-versions.outputs.golangci_lint_version }}
 
       - name: Lint (no build tags)
         run: golangci-lint run --max-issues-per-linter 0 --max-same-issues 0 ./...
