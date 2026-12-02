@@ -624,7 +624,8 @@ def yba_wait_task_action(stage: Dict[str, Any], ctx: Any) -> None:
     """Block until the task started by the previous yba_cluster_event finishes.
 
     A task that ends in failure raises with its failed subtasks, and so does any voyager
-    process that exited on its own while the task ran, whether a resumer found it dead
+    process that exited on its own while the task ran (except export_from_target until
+    DB-27050 is fixed, see H.SELF_EXITS_TOLERATED_UNTIL_DB_27050), whether a resumer found it dead
     or nobody was watching it: the migration is expected to ride out the restarts on its
     own retries.
     """
@@ -675,14 +676,14 @@ def yba_wait_task_action(stage: Dict[str, Any], ctx: Any) -> None:
         duration_sec=duration,
     )
     with ctx.process_lock:
-        exited = {
+        dead_unresumed = {
             name: proc.returncode
             for name, proc in ctx.processes.items()
             if name not in ctx.active_resumers and proc.poll() is not None
         }
         found_exited = ctx.found_exited_events[found_exited_before:]
         retried = ctx.retried_restart_events[retried_before:]
-    exited.update({f"{e['command']} pid={e['pid']}": e["exit_code"] for e in found_exited})
+    exited = {**dead_unresumed, **{f"{e['command']} pid={e['pid']}": e["exit_code"] for e in found_exited}}
     H.log_yba_event(
         ctx,
         f"{task['event']}: relaunches retried after failing to come up: {len(retried)}, process exits: {len(exited)}",
@@ -690,12 +691,12 @@ def yba_wait_task_action(stage: Dict[str, Any], ctx: Any) -> None:
         retried_restarts=retried,
         process_exits=exited,
     )
-    # Disabled until DB-27050 is fixed: export_from_target exits on YB node restarts. Uncomment after the fix.
-    # if exited:
-    #     raise RuntimeError(
-    #         f"voyager process(es) exited during the {task['event']} task: "
-    #         + ", ".join(f"{name} (exit code {code})" for name, code in exited.items())
-    #     )
+    failing = {**dead_unresumed, **{f"{e['command']} pid={e['pid']}": e["exit_code"] for e in H.intolerable_self_exits(found_exited)}}
+    if failing:
+        raise RuntimeError(
+            f"voyager process(es) exited during the {task['event']} task: "
+            + ", ".join(f"{name} (exit code {code})" for name, code in failing.items())
+        )
 
 
 @action("yba_check_version")

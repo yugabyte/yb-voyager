@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-from typing import Any, Dict, Callable, Optional, List
+from typing import Any, Dict, Callable, Iterable, Optional, List
 import os
 import signal
 import time
@@ -65,8 +65,8 @@ class Context:
         self.picked_custom_key: Dict[str, Any] | None = None
         # Set by `yba_cluster_event`; consumed by `yba_wait_task` and `yba_check_version`.
         self.yba_task: Dict[str, Any] | None = None
-        # Appended by a Resumer that finds its process already dead; `yba_wait_task`
-        # fails on any entry added while a cluster task ran.
+        # Appended by a Resumer that finds its process already dead; `yba_wait_task` fails on any
+        # entry added while a cluster task ran, except commands in SELF_EXITS_TOLERATED_UNTIL_DB_27050.
         self.found_exited_events: list[Dict[str, Any]] = []
         # True from `yba_cluster_event` starting a task until `yba_wait_task` sees it end; the
         # only window in which a Resumer retries a relaunch that failed to come up.
@@ -1262,6 +1262,14 @@ def start_resumptions_for_stage(resumption_cfg: Dict[str, Any] | None, ctx: Cont
         resumer.start()
 
 
+# DB-27050: export data from target exits on a broken pipe when YB nodes restart; empty this after the fix.
+SELF_EXITS_TOLERATED_UNTIL_DB_27050 = frozenset({"export_from_target"})
+
+
+def intolerable_self_exits(events: Iterable[Dict[str, Any]]) -> list[Dict[str, Any]]:
+    return [e for e in events if e["command"] not in SELF_EXITS_TOLERATED_UNTIL_DB_27050]
+
+
 def stop_resumptions_for_command(cmd: str, ctx: Context, timeout_sec: int = 30) -> None:
     with ctx.process_lock:
         resumer = ctx.active_resumers.pop(cmd, None)
@@ -1271,14 +1279,13 @@ def stop_resumptions_for_command(cmd: str, ctx: Context, timeout_sec: int = 30) 
     else:
         log_resumption_event(ctx, cmd, "no resumer threads to stop", event="no_threads")
     with ctx.process_lock:
-        self_exits = [e for e in ctx.found_exited_events if e["command"] == cmd]
+        self_exits = intolerable_self_exits(e for e in ctx.found_exited_events if e["command"] == cmd)
         proc = ctx.processes.get(cmd)
-    # Disabled until DB-27050 is fixed: export_from_target exits on YB node restarts. Uncomment after the fix.
-    # if self_exits:
-    #     raise RuntimeError(
-    #         f"{cmd} exited on its own {len(self_exits)} time(s) while under resumption: "
-    #         + ", ".join(f"pid={e['pid']} exit_code={e['exit_code']} at {e['ts']}" for e in self_exits)
-    #     )
+    if self_exits:
+        raise RuntimeError(
+            f"{cmd} exited on its own {len(self_exits)} time(s) while under resumption: "
+            + ", ".join(f"pid={e['pid']} exit_code={e['exit_code']} at {e['ts']}" for e in self_exits)
+        )
     if proc is None or proc.poll() is not None:
         raise RuntimeError(f"{cmd} is not running when its resumptions were stopped")
 
