@@ -44,10 +44,10 @@ jobs:
           - 5432:5432
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4.9.1
         # https://github.com/actions/setup-java
         with:
           distribution: "temurin"
@@ -75,7 +75,7 @@ jobs:
 
       - name: Restore Debezium build Maven
         id: debezium-maven
-        uses: ./.github/actions/cache-debezium-maven
+        uses: $/.github/actions/cache-debezium-maven
 
       - name: "Enable postgres with wal_level as logical and install postgis"
         run: |
@@ -115,7 +115,7 @@ jobs:
 
       - name: Save Debezium build Maven
         if: success() && steps.debezium-maven.outputs.cache-hit != 'true'
-        uses: ./.github/actions/cache-debezium-maven
+        uses: $/.github/actions/cache-debezium-maven
         with:
           mode: save
 

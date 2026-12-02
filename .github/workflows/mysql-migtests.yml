@@ -27,10 +27,10 @@ jobs:
       YB_VOYAGER_SEND_DIAGNOSTICS: 0
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4.9.1
         # https://github.com/actions/setup-java
         with:
           distribution: "temurin"
@@ -58,7 +58,7 @@ jobs:
 
       - name: Restore Debezium build Maven
         id: debezium-maven
-        uses: ./.github/actions/cache-debezium-maven
+        uses: $/.github/actions/cache-debezium-maven
 
       - name: Install python3 and psycopg2
         run: |
@@ -74,7 +74,7 @@ jobs:
 
       - name: Save Debezium build Maven
         if: success() && steps.debezium-maven.outputs.cache-hit != 'true'
-        uses: ./.github/actions/cache-debezium-maven
+        uses: $/.github/actions/cache-debezium-maven
         with:
           mode: save
 

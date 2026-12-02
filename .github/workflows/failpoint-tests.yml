@@ -34,12 +34,12 @@ jobs:
 
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Java
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v4.9.1
         with:
           distribution: "temurin"
           java-version: ${{ needs.prepare-versions.outputs.java_version }}
@@ -94,10 +94,10 @@ jobs:
 
       - name: Restore Debezium build Maven
         id: debezium-maven
-        uses: ./.github/actions/cache-debezium-maven
+        uses: $/.github/actions/cache-debezium-maven
 
       - name: Set up Go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v4.3.0
         with:
           go-version: ${{ needs.prepare-versions.outputs.go_version }}
 
@@ -126,7 +126,7 @@ jobs:
 
       - name: Save Debezium build Maven
         if: success() && steps.debezium-maven.outputs.cache-hit != 'true'
-        uses: ./.github/actions/cache-debezium-maven
+        uses: $/.github/actions/cache-debezium-maven
         with:
           mode: save
 
@@ -181,7 +181,7 @@ jobs:
 
       - name: Upload test logs
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v4.6.2
         with:
           name: failpoint-test-logs
           path: |

@@ -30,12 +30,12 @@ jobs:
       run:
         working-directory: yb-voyager
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
       - name: Set up Go
-        uses: actions/setup-go@v4
+        uses: actions/setup-go@v4.3.0
         with:
           go-version: ${{ needs.prepare-versions.outputs.go_version }}
 
