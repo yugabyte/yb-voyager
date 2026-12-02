@@ -9,6 +9,9 @@ on:
   workflow_dispatch:
     inputs:
 
+permissions:
+  contents: read
+
 jobs:
   prepare-versions:
     uses: ./.github/workflows/prepare-versions.yml

@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 env:
   ORACLE_INSTANT_CLIENT_VERSION: "21.5.0.0.0-1"
 

@@ -19,6 +19,9 @@ on:
         description: "golangci-lint version from ci-config.json"
         value: ${{ jobs.prepare-versions.outputs.golangci_lint_version }}
 
+permissions:
+  contents: read
+
 jobs:
   prepare-versions:
     runs-on: ubuntu-22.04
