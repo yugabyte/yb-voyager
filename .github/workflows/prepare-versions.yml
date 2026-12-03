@@ -19,6 +19,9 @@ on:
         description: "golangci-lint version from ci-config.json"
         value: ${{ jobs.prepare-versions.outputs.golangci_lint_version }}
 
+permissions:
+  contents: read
+
 jobs:
   prepare-versions:
     runs-on: ubuntu-22.04
@@ -29,7 +32,9 @@ jobs:
       java_version: ${{ steps.extract-versions.outputs.java_version }}
       golangci_lint_version: ${{ steps.extract-versions.outputs.golangci_lint_version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
       - name: Extracting versions from central registry
         id: extract-versions
         run: |
