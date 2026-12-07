@@ -83,6 +83,10 @@ type ControlPlane interface {
 	ImportSchemaStarted(*ImportSchemaStartedEvent)
 	ImportSchemaCompleted(*ImportSchemaCompletedEvent)
 
+	// Sent instead of the ImportSchema events by import schema --post-snapshot-import.
+	FinalizeSchemaStarted(*FinalizeSchemaStartedEvent)
+	FinalizeSchemaCompleted(*FinalizeSchemaCompletedEvent)
+
 	SnapshotImportStarted(*SnapshotImportStartedEvent)
 	UpdateImportedRowCount([]*UpdateImportedRowCountEvent)
 	SnapshotImportCompleted(*SnapshotImportCompletedEvent)
@@ -231,6 +235,28 @@ type ImportSchemaStartedEvent struct {
 
 type ImportSchemaCompletedEvent struct {
 	BaseEvent
+}
+
+type FinalizeSchemaStartedEvent struct {
+	BaseEvent
+}
+
+type FinalizeSchemaCompletedEvent struct {
+	BaseEvent
+}
+
+// AsImportSchemaStartedEvent is the event control planes without a finalize
+// phase of their own record for finalize, as they did before it had one.
+func (e *FinalizeSchemaStartedEvent) AsImportSchemaStartedEvent() *ImportSchemaStartedEvent {
+	event := ImportSchemaStartedEvent{BaseEvent: e.BaseEvent}
+	event.EventType = "IMPORT SCHEMA"
+	return &event
+}
+
+func (e *FinalizeSchemaCompletedEvent) AsImportSchemaCompletedEvent() *ImportSchemaCompletedEvent {
+	event := ImportSchemaCompletedEvent{BaseEvent: e.BaseEvent}
+	event.EventType = "IMPORT SCHEMA"
+	return &event
 }
 
 type SnapshotImportStartedEvent struct {

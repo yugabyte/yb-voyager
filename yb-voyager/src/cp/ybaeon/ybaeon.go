@@ -424,6 +424,14 @@ func (ybaeon *YBAeon) ImportSchemaCompleted(event *controlPlane.ImportSchemaComp
 	ybaeon.createAndSendEvent(&event.BaseEvent, "COMPLETED", nil)
 }
 
+func (ybaeon *YBAeon) FinalizeSchemaStarted(event *controlPlane.FinalizeSchemaStartedEvent) {
+	ybaeon.ImportSchemaStarted(event.AsImportSchemaStartedEvent())
+}
+
+func (ybaeon *YBAeon) FinalizeSchemaCompleted(event *controlPlane.FinalizeSchemaCompletedEvent) {
+	ybaeon.ImportSchemaCompleted(event.AsImportSchemaCompletedEvent())
+}
+
 func (ybaeon *YBAeon) SnapshotImportStarted(event *controlPlane.SnapshotImportStartedEvent) {
 	ybaeon.createAndSendEvent(&event.BaseEvent, "IN PROGRESS", nil)
 }

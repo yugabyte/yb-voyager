@@ -142,8 +142,7 @@ func importSchema() error {
 		}
 	}
 
-	importSchemaStartEvent := createImportSchemaStartedEvent()
-	controlPlane.ImportSchemaStarted(&importSchemaStartEvent)
+	sendImportSchemaStartedEvent()
 
 	conn, err := pgx.Connect(context.Background(), tconf.GetConnectionUri())
 	if err != nil {
@@ -278,8 +277,7 @@ func importSchema() error {
 		utils.PrintAndLogf("\nNOTE: Materialized Views are not populated by default. To populate them, pass --refresh-mviews while executing `finalize-schema-post-data-import`.")
 	}
 
-	importSchemaCompleteEvent := createImportSchemaCompletedEvent()
-	controlPlane.ImportSchemaCompleted(&importSchemaCompleteEvent)
+	sendImportSchemaCompletedEvent()
 
 	return nil
 }
@@ -630,16 +628,28 @@ func isAlreadyExists(errString string) bool {
 	return false
 }
 
-func createImportSchemaStartedEvent() cp.ImportSchemaStartedEvent {
-	result := cp.ImportSchemaStartedEvent{}
-	initBaseTargetEvent(&result.BaseEvent, "IMPORT SCHEMA")
-	return result
+func sendImportSchemaStartedEvent() {
+	if flagPostSnapshotImport {
+		event := cp.FinalizeSchemaStartedEvent{}
+		initBaseTargetEvent(&event.BaseEvent, "FINALIZE SCHEMA")
+		controlPlane.FinalizeSchemaStarted(&event)
+		return
+	}
+	event := cp.ImportSchemaStartedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT SCHEMA")
+	controlPlane.ImportSchemaStarted(&event)
 }
 
-func createImportSchemaCompletedEvent() cp.ImportSchemaCompletedEvent {
-	result := cp.ImportSchemaCompletedEvent{}
-	initBaseTargetEvent(&result.BaseEvent, "IMPORT SCHEMA")
-	return result
+func sendImportSchemaCompletedEvent() {
+	if flagPostSnapshotImport {
+		event := cp.FinalizeSchemaCompletedEvent{}
+		initBaseTargetEvent(&event.BaseEvent, "FINALIZE SCHEMA")
+		controlPlane.FinalizeSchemaCompleted(&event)
+		return
+	}
+	event := cp.ImportSchemaCompletedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT SCHEMA")
+	controlPlane.ImportSchemaCompleted(&event)
 }
 
 func MigrationAssessmentDoneAndApplied() (bool, error) {

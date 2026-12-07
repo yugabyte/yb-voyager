@@ -69,6 +69,12 @@ func (cp *NoopControlPlane) ImportSchemaStarted(importSchemaEvent *cp.ImportSche
 func (cp *NoopControlPlane) ImportSchemaCompleted(importSchemaEvent *cp.ImportSchemaCompletedEvent) {
 }
 
+func (cp *NoopControlPlane) FinalizeSchemaStarted(finalizeSchemaEvent *cp.FinalizeSchemaStartedEvent) {
+}
+
+func (cp *NoopControlPlane) FinalizeSchemaCompleted(finalizeSchemaEvent *cp.FinalizeSchemaCompletedEvent) {
+}
+
 func (cp *NoopControlPlane) SnapshotImportStarted(snapshotImportEvent *cp.SnapshotImportStartedEvent) {
 }
 
