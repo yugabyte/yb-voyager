@@ -85,8 +85,8 @@ Full design: `design-specs/cp-step-claiming.md`.
   every pending table as `not_started` with 0 rows, and the upsert overwrites
   the row. It is correct again after the table's next progress update.
 - **Live migration is not covered.** Only offline `export data` writes the
-  `data.export_*` entries and the `source`/`export` rows. `data.imported` is
-  written when `import data` ends, so a live import reads as started
+  `data.snapshot_export_*` entries and the `source`/`export` rows.
+  `data.snapshot_imported` is written when `import data` ends, so a live import reads as started
   throughout. `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration
   column.
