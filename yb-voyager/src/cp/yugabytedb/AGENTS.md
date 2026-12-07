@@ -87,7 +87,7 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **Live migration is partly covered.** A live source `export data` writes
   the snapshot entries and `data.changes_export_started`, but not
   `data.changes_exported`. Only the pg_dump snapshot writes `source`/`export`
-  rows; a Debezium snapshot (Oracle, MySQL) writes none. A `--start-clean`
+  rows; a Debezium snapshot (non-PostgreSQL sources) writes none. A `--start-clean`
   re-run leaves `data.changes_export_started` true during its new snapshot.
   `data.snapshot_imported` is written when `import data` ends, so a live import reads as started
   throughout. `target`/`import` is the only other stream written; the

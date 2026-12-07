@@ -278,7 +278,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			require.NoError(t, controlPlane.sendMigrationEvent(event))
 		}
 		var current string
-		err := db.QueryRow(`SELECT string_agg(name || '=' || value::text, ',' ORDER BY name) FROM (
+		err := db.QueryRow(`SELECT string_agg(name || '=' || value::text, ',' ORDER BY name COLLATE "C") FROM (
 				SELECT DISTINCT ON (name) name, value FROM voyager_core.migration_state
 				WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
 		require.NoError(t, err)

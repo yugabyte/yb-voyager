@@ -80,10 +80,11 @@ snapshot entries too, then the changes entries:
 
 - PostgreSQL: the snapshot entries bracket the pg_dump snapshot, as offline.
   `data.changes_export_started` is written when Debezium starts streaming.
-- Oracle and MySQL: `data.snapshot_export_started` is written when Debezium
-  starts its snapshot. `data.snapshot_exported` and
-  `data.changes_export_started` are written in one statement when Debezium
-  switches to streaming.
+- Other sources, where Debezium takes the snapshot:
+  `data.snapshot_export_started` is written when Debezium starts its
+  snapshot. `data.snapshot_exported` and `data.changes_export_started` are
+  written in one statement when Debezium switches to streaming.
+- `--export-type changes-only` writes only `data.changes_export_started`.
 - A resumed export (no `--start-clean`) is already streaming, so it does not
   write `data.snapshot_export_started` again. It re-writes the entries set
   when streaming starts, which are already true.
