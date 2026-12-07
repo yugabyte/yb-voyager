@@ -307,6 +307,12 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 				WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
 		require.NoError(t, err)
 		assert.Equal(t, "data.changes_import_started=true,data.snapshot_import_started=true,data.snapshot_imported=true", current)
+		// the resume never unset it, even briefly
+		var unset int
+		err = db.QueryRow(`SELECT count(*) FROM voyager_core.migration_state
+				WHERE migration_id = $1 AND name = 'data.snapshot_imported' AND NOT value`, liveUUID).Scan(&unset)
+		require.NoError(t, err)
+		assert.Equal(t, 0, unset)
 	})
 
 	t.Run("finalize leaves the import schema entries alone", func(t *testing.T) {
