@@ -432,6 +432,14 @@ func (ybaeon *YBAeon) FinalizeSchemaCompleted(event *controlPlane.FinalizeSchema
 	ybaeon.ImportSchemaCompleted(event.AsImportSchemaCompletedEvent())
 }
 
+// ybaeon never received live export events: a Debezium snapshot sent nothing,
+// and a pg_dump snapshot still sends SnapshotExportStarted/Completed.
+func (ybaeon *YBAeon) LiveSnapshotExportStarted(event *controlPlane.LiveSnapshotExportStartedEvent) {
+}
+
+func (ybaeon *YBAeon) ChangesExportStarted(event *controlPlane.ChangesExportStartedEvent) {
+}
+
 // ybaeon has no archive changes phase; it never received these events.
 func (ybaeon *YBAeon) ArchiveChangesStarted(event *controlPlane.ArchiveChangesStartedEvent) {
 }

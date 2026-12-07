@@ -75,6 +75,12 @@ func (cp *NoopControlPlane) FinalizeSchemaStarted(finalizeSchemaEvent *cp.Finali
 func (cp *NoopControlPlane) FinalizeSchemaCompleted(finalizeSchemaEvent *cp.FinalizeSchemaCompletedEvent) {
 }
 
+func (cp *NoopControlPlane) LiveSnapshotExportStarted(snapshotExportEvent *cp.LiveSnapshotExportStartedEvent) {
+}
+
+func (cp *NoopControlPlane) ChangesExportStarted(changesExportEvent *cp.ChangesExportStartedEvent) {
+}
+
 func (cp *NoopControlPlane) ArchiveChangesStarted(archiveChangesEvent *cp.ArchiveChangesStartedEvent) {
 }
 

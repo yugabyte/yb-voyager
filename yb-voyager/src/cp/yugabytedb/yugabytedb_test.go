@@ -252,6 +252,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"IMPORT DATA", "", "data.snapshot_import_started", "data.snapshot_imported"},
 			{"FINALIZE SCHEMA", "", "schema.finalize_started", "schema.finalized"},
 			{"ARCHIVE CHANGES", "", "data.changes_archive_started", "data.changes_archived"},
+			{"EXPORT CHANGES", "", "data.changes_export_started", "data.changes_exported"},
 		} {
 			phaseUUID := uuid.New()
 			require.NoError(t, controlPlane.sendMigrationEvent(MigrationEvent{
@@ -264,6 +265,28 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.startedEntry+","+tc.doneEntry, names, tc.eventType)
 		}
+	})
+
+	t.Run("changes export start completes the snapshot in the same statement", func(t *testing.T) {
+		liveUUID := uuid.New()
+		for _, event := range []MigrationEvent{
+			{MigrationUUID: liveUUID, EventType: "EXPORT DATA", Status: STATUS_IN_PROGRESS},
+			{MigrationUUID: liveUUID, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: "EXPORT DATA"},
+			// a resumed export reports streaming again
+			{MigrationUUID: liveUUID, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: "EXPORT DATA"},
+		} {
+			require.NoError(t, controlPlane.sendMigrationEvent(event))
+		}
+		var current string
+		err := db.QueryRow(`SELECT string_agg(name || '=' || value::text, ',' ORDER BY name) FROM (
+				SELECT DISTINCT ON (name) name, value FROM voyager_core.migration_state
+				WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
+		require.NoError(t, err)
+		assert.Equal(t, "data.changes_export_started=true,data.snapshot_export_started=true,data.snapshot_exported=true", current)
+
+		assert.ErrorContains(t, controlPlane.sendMigrationEvent(MigrationEvent{MigrationUUID: liveUUID,
+			EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: "NO SUCH PHASE"}),
+			`completes unknown migration event type "NO SUCH PHASE"`)
 	})
 
 	t.Run("finalize leaves the import schema entries alone", func(t *testing.T) {

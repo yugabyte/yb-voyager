@@ -304,6 +304,14 @@ func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.F
 	cp.ImportSchemaCompleted(finalizeSchemaEvent.AsImportSchemaCompletedEvent())
 }
 
+// yugabyted never received live export events: a Debezium snapshot sent
+// nothing, and a pg_dump snapshot still sends SnapshotExportStarted/Completed.
+func (cp *YugabyteD) LiveSnapshotExportStarted(snapshotExportEvent *controlPlane.LiveSnapshotExportStartedEvent) {
+}
+
+func (cp *YugabyteD) ChangesExportStarted(changesExportEvent *controlPlane.ChangesExportStartedEvent) {
+}
+
 // yugabyted has no archive changes phase; it never received these events.
 func (cp *YugabyteD) ArchiveChangesStarted(archiveChangesEvent *controlPlane.ArchiveChangesStartedEvent) {
 }
