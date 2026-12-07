@@ -78,8 +78,9 @@ func TestCDCCountsStatementSetsOnlyTheCDCColumns(t *testing.T) {
 	cmd, args, err := cdcCountsStatement([]TableCDCCounts{
 		{MigrationUUID: id, EventType: "EXPORT CHANGES", SchemaName: "public", TableName: "orders", Inserts: 3, Updates: 2, Deletes: 1},
 		{MigrationUUID: id, EventType: "IMPORT CHANGES", SchemaName: "public", TableName: "orders", Inserts: 1},
-	})
+	}, nil)
 	require.NoError(t, err)
+	assert.NotContains(t, cmd, STEP_EXECUTION_ID_COLUMN)
 
 	insertColumns := regexp.MustCompile(`(?s)INSERT INTO \S+ \((.*?)\)`).FindStringSubmatch(cmd)
 	require.Len(t, insertColumns, 2)
@@ -118,7 +119,7 @@ func splitColumns(list string) []string {
 }
 
 func TestCDCCountsStatementRejectsAnUnknownStream(t *testing.T) {
-	_, _, err := cdcCountsStatement([]TableCDCCounts{{EventType: "EXPORT DATA", TableName: "orders"}})
+	_, _, err := cdcCountsStatement([]TableCDCCounts{{EventType: "EXPORT DATA", TableName: "orders"}}, nil)
 	assert.ErrorContains(t, err, `unknown CDC counts event type "EXPORT DATA"`)
 }
 

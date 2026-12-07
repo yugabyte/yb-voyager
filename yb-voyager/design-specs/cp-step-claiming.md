@@ -66,9 +66,10 @@ voyager_core.step_execution  (id bigserial PK, migration_id uuid NOT NULL, opera
 UNIQUE INDEX one_running_per_step ON step_execution (migration_id, step) WHERE status = 'running'
 migration_state.step_execution_id bigint NULL
 metadata.step_execution_id        bigint NULL
+table_data_progress.step_execution_id bigint NULL
 ```
 
-- Voyager reads `operation` and `operation_step`; inserts and updates `step_execution`; writes `step_execution_id` on `migration_state` and `metadata`.
+- Voyager reads `operation` and `operation_step`; inserts and updates `step_execution`; writes `step_execution_id` on `migration_state`, `metadata` and `table_data_progress`.
 - `one_running_per_step` is what makes a claim exclusive: at most one running attempt per `(migration_id, step)`.
 
 ## 4. Step registry
@@ -136,17 +137,17 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 
 ## 8. Stamping
 
-- While an attempt is active, every `migration_state` and `metadata` row Voyager writes carries `step_execution_id = <attempt id>`.
+- While an attempt is active, every `migration_state`, `metadata` and `table_data_progress` row Voyager writes carries `step_execution_id = <attempt id>`.
 - With step claiming on (claim or join mode) and no active attempt (before the claim, after the close, or a command that did not claim), such a write is an error and writes nothing: "<event type> not recorded: step claiming is on but no step execution is held". There are no unstamped rows.
 - With step claiming off, statements are exactly today's statements, so the column need not exist.
-- `table_data_progress` is not stamped.
+- `table_data_progress` is one row per table per stream, upserted in place, so its stamp is the step execution that last wrote the row's numbers (snapshot and CDC counts alike). It keeps no history: a retry overwrites it, and tables the retry has not touched keep the earlier stamp.
 
 ## 9. Init checks
 
 - When `VOYAGER_OPERATION_ID` is set, `Init` also fails fast if any of these is missing or not usable by the connecting role:
   - `operation` (SELECT), `operation_step` (SELECT).
   - `step_execution` (INSERT, SELECT, UPDATE).
-  - Columns `migration_state.step_execution_id` and `metadata.step_execution_id`.
+  - Columns `migration_state.step_execution_id`, `metadata.step_execution_id` and `table_data_progress.step_execution_id`.
 - Same style as the existing table check.
 
 ## 10. Failure modes
@@ -161,7 +162,7 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 | Process killed (SIGKILL, node loss) | No close. The attempt stays `running` (its lease reads expired) until the controller closes it |
 | Command exits with error | Attempt closed `failed` with the error text |
 | Done event write fails (command otherwise succeeds) | Attempt closed `failed` with "recording the step's completion in the control plane failed: ..." |
-| `migration_state`/`metadata` write with claiming on and no attempt held | The write returns an error; no row is written |
+| `migration_state`/`metadata`/`table_data_progress` write with claiming on and no attempt held | The write returns an error; no row is written |
 
 ## 11. Tests
 
@@ -175,5 +176,5 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
   - failing heartbeats do not stop the command;
   - a missing planned step, or a foreign operation, fails fast and writes nothing;
   - env var unset: no new queries, no rows;
-  - `step_execution_id` stamped on `migration_state` and `metadata` rows.
+  - `step_execution_id` stamped on `migration_state`, `metadata` and `table_data_progress` rows.
 - Unit: step registry mapping, env parsing.
