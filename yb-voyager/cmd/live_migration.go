@@ -160,11 +160,7 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 	// After InitLiveMigrationState, which resets the per-table stats on --start-clean.
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
 		cdcCounts := startLiveImportCDCCounts(state, tableNames)
-		// Every processEvents goroutine has finished by the time streamChanges returns.
-		defer func() {
-			cdcCounts.Stop()
-			liveImportAppliedCounts = nil
-		}()
+		defer cdcCounts.Stop()
 	}
 
 	tablePartitionKeyMap, err := getCdcPartitioningStrategyPerTable(tableNames)

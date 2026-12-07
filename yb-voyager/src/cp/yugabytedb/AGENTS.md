@@ -100,10 +100,15 @@ Full design: `design-specs/cp-step-claiming.md`.
   failed write stays stale until the count changes or streaming stops. The
   final write is queued, and a cutover that hands off with `syscall.Exec`
   does not wait for it.
+- **Exported CDC counts survive an export `--start-clean`.** Only tables
+  with a change since the restart are re-sent, so a quiet table keeps its
+  old `source`/`export` counts and shows a backlog that is not there.
 - **Every failed write is retried.** `exec` makes 5 attempts for any error,
   including ones the server will reject each time, reconnecting between
   attempts, with no connect or statement timeout. `Finalize` waits for every
   queued event, so an unreachable control plane delays the command's exit.
+  A long live stream can fill the CDC counts queue (200 batches) during an
+  outage, and `Finalize` drains all of it.
 - **A panic in a publisher hangs `Finalize`.** The publisher goroutine exits
   without marking its event done, and later events queue with no reader.
 - **`snapshot_rows_estimated` is never NULL for "unknown".** On export it is

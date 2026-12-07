@@ -174,12 +174,14 @@ func (a *appliedCDCCounts) snapshot() (*utils.StructMap[sqlname.NameTuple, *tgtd
 	return copied, nil
 }
 
-// Set while the target importer streams changes.
+// Set when the target importer starts streaming changes, before any
+// processEvents goroutine starts; nil otherwise.
 var liveImportAppliedCounts *appliedCDCCounts
 
 // startLiveImportCDCCounts starts reporting the target importer's applied
 // counts, or returns nil (and reports nothing) when they cannot be seeded.
 func startLiveImportCDCCounts(state *ImportDataState, tableNames []sqlname.NameTuple) *cdcCountsReporter {
+	liveImportAppliedCounts = nil
 	seed, err := state.GetImportedEventsStatsForTableList(tableNames, migrationUUID)
 	if err != nil {
 		log.Warnf("not reporting applied CDC counts to the control plane: %v", err)
