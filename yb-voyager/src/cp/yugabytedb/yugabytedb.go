@@ -391,7 +391,12 @@ func (cp *YugabyteDB) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEvent
 	}
 }
 
+func (cp *YugabyteDB) MigrationEndStarted(migrationEndStartedEvent *controlPlane.MigrationEndStartedEvent) {
+	cp.createAndSendEvent(&migrationEndStartedEvent.BaseEvent, STATUS_IN_PROGRESS, "")
+}
+
 func (cp *YugabyteDB) MigrationEnded(migrationEndedEvent *controlPlane.MigrationEndedEvent) {
+	cp.createAndSendEvent(&migrationEndedEvent.BaseEvent, STATUS_COMPLETED, "")
 }
 
 func (cp *YugabyteDB) panicHandler() {
@@ -537,6 +542,7 @@ var migrationPhases = map[string]migrationPhase{
 	"ARCHIVE CHANGES":  {"data.changes_archive_started", "data.changes_archived", "", nil},
 	"EXPORT CHANGES":   {"data.changes_export_started", "data.changes_exported", "", nil},
 	"IMPORT CHANGES":   {"data.changes_import_started", "data.changes_imported", "", nil},
+	"END MIGRATION":    {"migration.end_started", "migration.ended", "", nil},
 }
 
 func payloadVersionFromDocument(payload string) (string, error) {

@@ -114,6 +114,9 @@ type ControlPlane interface {
 	// exist; only the yugabytedb control plane records it.
 	ReportCDCResources(*CDCResourcesEvent)
 
+	// Only the yugabytedb control plane records these two; the others ignore
+	// them. Nothing sent MigrationEnded before end migration did.
+	MigrationEndStarted(*MigrationEndStartedEvent)
 	MigrationEnded(*MigrationEndedEvent)
 
 	// ClaimStep, CloseStep and ChildProcessEnv are the step claiming hooks; see
@@ -344,6 +347,10 @@ type CDCResourcesEvent struct {
 	BaseEvent
 	ReplicationSlot string
 	Publication     string
+}
+
+type MigrationEndStartedEvent struct {
+	BaseEvent
 }
 
 type MigrationEndedEvent struct {

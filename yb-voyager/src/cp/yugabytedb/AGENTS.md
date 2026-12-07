@@ -56,6 +56,8 @@ Full design: `design-specs/cp-step-claiming.md`.
 
 ## Known gaps
 
+- **A failed `end migration` leaves `migration.end_started` as the newest
+  entry.** `migration.ended` is only written on success.
 - **Step claiming: live flows are unsupported.** `export data` and `import
   data` claim whatever the export type. At cutover they hand off with
   `syscall.Exec`, which runs no exit handler, so the step execution stays

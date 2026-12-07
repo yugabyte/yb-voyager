@@ -30,4 +30,5 @@ var stepForEventType = map[string]string{
 	"ARCHIVE CHANGES":  controlPlane.STEP_ARCHIVE_CHANGES,
 	"EXPORT CHANGES":   controlPlane.STEP_EXPORT_DATA_FROM_SOURCE,
 	"IMPORT CHANGES":   controlPlane.STEP_IMPORT_DATA_TO_TARGET,
+	"END MIGRATION":    controlPlane.STEP_END_MIGRATION,
 }

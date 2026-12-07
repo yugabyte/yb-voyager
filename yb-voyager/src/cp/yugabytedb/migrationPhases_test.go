@@ -151,3 +151,11 @@ func TestPhaseStartedStatementPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+func TestEndMigrationPhase(t *testing.T) {
+	phase := migrationPhases["END MIGRATION"]
+	assert.Equal(t, "migration.end_started", phase.startedEntry)
+	assert.Equal(t, "migration.ended", phase.doneEntry)
+	assert.Equal(t, "", phase.metadataKind)
+	assert.Equal(t, controlPlane.STEP_END_MIGRATION, stepForEventType["END MIGRATION"])
+}
