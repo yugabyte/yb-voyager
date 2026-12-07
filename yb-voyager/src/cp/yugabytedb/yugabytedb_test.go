@@ -549,6 +549,9 @@ func TestYugabyteDBStructs(t *testing.T) {
 		EventType     string    `json:"event_type"`
 		Payload       string    `json:"payload"`
 		Status        string    `json:"status"`
+		// The phase whose done entry is written in the same statement as this
+		// event's started entry (live snapshot → changes hand-off).
+		CompletesPhase string `json:"completes_phase,omitempty"`
 	}{}
 
 	t.Run("Validate MigrationEvent Struct Definition", func(t *testing.T) {
