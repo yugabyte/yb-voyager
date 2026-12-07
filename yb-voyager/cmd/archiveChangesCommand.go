@@ -116,10 +116,7 @@ func archiveChangesCommandFn(cmd *cobra.Command, args []string) {
 		FSUtilizationThreshold: cleanupUtilizationThreshold,
 	}
 
-	archiveMigrationUUID, err := uuid.Parse(msr.MigrationUUID)
-	if err != nil {
-		utils.ErrExit("invalid migration UUID %q in migration status record: %w", msr.MigrationUUID, err)
-	}
+	archiveMigrationUUID := parseArchiveMigrationUUID(msr.MigrationUUID)
 	sendArchiveChangesStartedEvent(archiveMigrationUUID)
 
 	err = runArchiveChangesCleaner(cfg, metaDB, ctx)
@@ -180,14 +177,31 @@ func archiveChangesCommandFn(cmd *cobra.Command, args []string) {
 	sendArchiveChangesCompletedEvent(archiveMigrationUUID)
 }
 
+// Reporting must not fail archiving: a bad UUID yields uuid.Nil, which makes
+// the event senders skip.
+func parseArchiveMigrationUUID(raw string) uuid.UUID {
+	id, err := uuid.Parse(raw)
+	if err != nil {
+		log.Warnf("not reporting archive changes to the control plane: invalid migration UUID %q: %v", raw, err)
+		return uuid.Nil
+	}
+	return id
+}
+
 // Archive changes reads no source or target config, so the events carry only
 // the migration and the event type.
 func sendArchiveChangesStartedEvent(migrationUUID uuid.UUID) {
+	if migrationUUID == uuid.Nil {
+		return
+	}
 	event := cp.ArchiveChangesStartedEvent{BaseEvent: cp.BaseEvent{EventType: "ARCHIVE CHANGES", MigrationUUID: migrationUUID}}
 	controlPlane.ArchiveChangesStarted(&event)
 }
 
 func sendArchiveChangesCompletedEvent(migrationUUID uuid.UUID) {
+	if migrationUUID == uuid.Nil {
+		return
+	}
 	event := cp.ArchiveChangesCompletedEvent{BaseEvent: cp.BaseEvent{EventType: "ARCHIVE CHANGES", MigrationUUID: migrationUUID}}
 	controlPlane.ArchiveChangesCompleted(&event)
 }
