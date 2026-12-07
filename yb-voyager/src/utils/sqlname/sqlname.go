@@ -38,11 +38,6 @@ type Identifier struct {
 	MinQuoted string
 }
 
-// QuoteRawCatalogIdentifier quotes one PostgreSQL-compatible catalog name, treating any quotes in name as literal characters.
-func QuoteRawCatalogIdentifier(name string) string {
-	return pgx.Identifier{name}.Sanitize()
-}
-
 func NewIdentifier(dbType, name string) Identifier {
 	if IsQuoted(name) {
 		name = unquote(name, dbType)
@@ -276,6 +271,11 @@ func IsQuoted(s string) bool {
 	}
 	// TODO: Learn the semantics of backticks in MySQL and Oracle.
 	return (s[0] == '"' && s[len(s)-1] == '"') || (s[0] == '`' && s[len(s)-1] == '`')
+}
+
+// QuoteRawCatalogIdentifier quotes one raw catalog name, treating any quotes in name as literal characters.
+func QuoteRawCatalogIdentifier(name string) string {
+	return pgx.Identifier{name}.Sanitize()
 }
 
 func quote(s string, dbType string) string {
