@@ -84,8 +84,11 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **Import resume resets progress.** On resume, `import data` first reports
   every pending table as `not_started` with 0 rows, and the upsert overwrites
   the row. It is correct again after the table's next progress update.
-- **Live migration is not covered.** Only offline `export data` writes the
-  `data.snapshot_export_*` entries and the `source`/`export` rows.
+- **Live migration is partly covered.** A live source `export data` writes
+  the snapshot entries and `data.changes_export_started`, but not
+  `data.changes_exported`. Only the pg_dump snapshot writes `source`/`export`
+  rows; a Debezium snapshot (Oracle, MySQL) writes none. A `--start-clean`
+  re-run leaves `data.changes_export_started` true during its new snapshot.
   `data.snapshot_imported` is written when `import data` ends, so a live import reads as started
   throughout. `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration

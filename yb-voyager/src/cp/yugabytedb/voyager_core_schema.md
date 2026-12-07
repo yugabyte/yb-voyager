@@ -58,8 +58,7 @@ its newest row per `(migration_id, name, scope)`, ordered by `set_at`, then
 `id`. `id` alone is not enough: sequence values are handed out in cached blocks
 per session, so they do not follow write order.
 
-In an offline migration, each command sets one entry when it starts and one
-when it completes:
+Each command sets one entry when its phase starts and one when it completes:
 
 | Command | Started entry | Done entry |
 |---|---|---|
@@ -71,9 +70,25 @@ when it completes:
 | import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
 | archive changes | `data.changes_archive_started` | `data.changes_archived` |
+| export data, live (source exporter) | `data.changes_export_started` | `data.changes_exported` |
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
+
+A live `export data` (`--export-type snapshot-and-changes`) writes the
+snapshot entries too, then the changes entries:
+
+- PostgreSQL: the snapshot entries bracket the pg_dump snapshot, as offline.
+  `data.changes_export_started` is written when Debezium starts streaming.
+- Oracle and MySQL: `data.snapshot_export_started` is written when Debezium
+  starts its snapshot. `data.snapshot_exported` and
+  `data.changes_export_started` are written in one statement when Debezium
+  switches to streaming.
+- A resumed export (no `--start-clean`) is already streaming, so it does not
+  write `data.snapshot_export_started` again. It re-writes the entries set
+  when streaming starts, which are already true.
+- `data.changes_exported` is not written yet.
+- Only the source exporter writes these; `export data from target` does not.
 
 `archive changes` runs during a live migration. It writes its started entry
 when archiving begins and its done entry once every pending change is archived,
