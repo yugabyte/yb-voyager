@@ -110,6 +110,10 @@ type ControlPlane interface {
 	UpdateCDCEventCounts([]*UpdateCDCEventCountsEvent)
 	WantsCDCEventCounts() bool
 
+	// Live source export only, once its replication slot and publication
+	// exist; only the yugabytedb control plane records it.
+	ReportCDCResources(*CDCResourcesEvent)
+
 	MigrationEnded(*MigrationEndedEvent)
 
 	// ClaimStep, CloseStep and ChildProcessEnv are the step claiming hooks; see
@@ -332,6 +336,14 @@ type UpdateCDCEventCountsEvent struct {
 	Deletes   int64
 	// Streaming stopped: record it whatever the throttle says.
 	Final bool
+}
+
+// The CDC resources a live source export created on the source database.
+// BaseEvent.DBType is the source type.
+type CDCResourcesEvent struct {
+	BaseEvent
+	ReplicationSlot string
+	Publication     string
 }
 
 type MigrationEndedEvent struct {

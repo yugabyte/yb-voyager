@@ -341,6 +341,10 @@ func (cp *YugabyteD) WantsCDCEventCounts() bool {
 	return false
 }
 
+// yugabyted never received the source's replication slot and publication names.
+func (cp *YugabyteD) ReportCDCResources(event *controlPlane.CDCResourcesEvent) {
+}
+
 func (cp *YugabyteD) UpdateImportedRowCount(
 	snapshotImportTableMetrics []*controlPlane.UpdateImportedRowCountEvent) {
 

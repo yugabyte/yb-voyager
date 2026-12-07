@@ -469,6 +469,10 @@ func (ybaeon *YBAeon) WantsCDCEventCounts() bool {
 	return false
 }
 
+// ybaeon never received the source's replication slot and publication names.
+func (ybaeon *YBAeon) ReportCDCResources(event *controlPlane.CDCResourcesEvent) {
+}
+
 func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImportedRowCountEvent) {
 	ybaeon.Mutex.Lock()
 	defer ybaeon.Mutex.Unlock()

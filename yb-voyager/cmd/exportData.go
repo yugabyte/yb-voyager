@@ -1051,6 +1051,8 @@ func initPGLiveMigrationAndExportSnapshotIfRequired(ctx context.Context, cancel 
 		utils.ErrExit("get migration status record: %w", err)
 	}
 
+	reportCDCResources(exporterRole, source.DBType, msr.PGReplicationSlotName, msr.PGPublicationName)
+
 	isActive, err := checkIfReplicationSlotIsActive(msr.PGReplicationSlotName)
 	if err != nil {
 		utils.ErrExit("error checking if replication slot is active: %w", err)

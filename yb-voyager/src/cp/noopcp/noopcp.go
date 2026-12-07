@@ -107,6 +107,9 @@ func (cp *NoopControlPlane) WantsCDCEventCounts() bool {
 	return false
 }
 
+func (cp *NoopControlPlane) ReportCDCResources(event *cp.CDCResourcesEvent) {
+}
+
 func (cp *NoopControlPlane) MigrationEnded(migrationEndedEvent *cp.MigrationEndedEvent) {
 }
 
