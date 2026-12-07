@@ -53,6 +53,7 @@ import (
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/datafile"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/dbzm"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/errs"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/importdata"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/migassessment"
@@ -739,6 +740,32 @@ func retrieveMigrationUUID() error {
 	return nil
 }
 
+// stepClaimMigrationUUID is the migration id to claim a step for: the one in the
+// migration status record if there is one, else YB_VOYAGER_MIGRATION_UUID.
+func stepClaimMigrationUUID() (uuid.UUID, error) {
+	if metaDB != nil {
+		msr, err := metaDB.GetMigrationStatusRecord()
+		if err != nil {
+			return uuid.Nil, fmt.Errorf("retrieving migration status record: %w", err)
+		}
+		if msr != nil && msr.MigrationUUID != "" {
+			id, err := uuid.Parse(msr.MigrationUUID)
+			if err != nil {
+				return uuid.Nil, fmt.Errorf("parse migration uuid %q: %w", msr.MigrationUUID, err)
+			}
+			return id, nil
+		}
+	}
+	id, set, err := metadb.ExternalMigrationUUID()
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if !set {
+		return uuid.Nil, goerrors.Errorf("migration id unknown: %s is not set and the migration has no status record", metadb.MigrationUUIDEnvVarName)
+	}
+	return id, nil
+}
+
 func nameContainsCapitalLetter(name string) bool {
 	for _, c := range name {
 		if unicode.IsUpper(c) {
@@ -1230,6 +1257,46 @@ func getImportedSizeMap() (*utils.StructMap[sqlname.NameTuple, int64], error) { 
 		snapshotRowsMap.Put(nt, exisitingByteCount+byteCount)
 	}
 	return snapshotRowsMap, nil
+}
+
+func extractTableListFromString(fullTableList []sqlname.NameTuple, flagTableList string, listName string) ([]sqlname.NameTuple, error) {
+	result := []sqlname.NameTuple{}
+	if flagTableList == "" {
+		return result, nil
+	}
+	findPatternMatchingTables := func(pattern string) ([]sqlname.NameTuple, error) {
+		var matched []sqlname.NameTuple
+		for _, tableName := range fullTableList {
+			ok, err := tableName.MatchesPattern(pattern)
+			if err != nil {
+				return nil, fmt.Errorf("invalid table name pattern %q: %w", pattern, err)
+			}
+			if ok {
+				matched = append(matched, tableName)
+			}
+		}
+		return matched, nil
+	}
+	tableList := utils.CsvStringToSlice(flagTableList)
+	var unknownTableNames []string
+	for _, pattern := range tableList {
+		tables, err := findPatternMatchingTables(pattern)
+		if err != nil {
+			return nil, err
+		}
+		if len(tables) == 0 {
+			unknownTableNames = append(unknownTableNames, pattern)
+		}
+		result = append(result, tables...)
+	}
+	if len(unknownTableNames) > 0 {
+		return nil, errs.NewUnknownTableErr(listName, unknownTableNames, lo.Map(fullTableList, func(tableName sqlname.NameTuple, _ int) string {
+			return tableName.ForOutput()
+		}))
+	}
+	return lo.UniqBy(result, func(tableName sqlname.NameTuple) string {
+		return tableName.ForKey()
+	}), nil
 }
 
 func storeTableListInMSR(tableList []sqlname.NameTuple) error {

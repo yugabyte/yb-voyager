@@ -65,6 +65,18 @@ for var_name in "${variables[@]}"; do
   fi
 done
 
+# Forwarded as a bare "-e NAME" so docker reads the value from the environment; values with spaces or
+# JSON would otherwise be broken by the unquoted ${dockerCmd} word splitting below.
+passthrough_variables=("YUGABYTEDB_CONTROL_PLANE_DB_CONN_STRING"
+"VOYAGER_OPERATION_ID"
+"EXECUTOR_REF")
+
+for var_name in "${passthrough_variables[@]}"; do
+  if [[ -n "$(printenv "$var_name")" ]]; then
+    exported_vars="${exported_vars} -e ${var_name}"
+  fi
+done
+
 flags_to_store=("--source-ssl-cert"
 "--source-ssl-key"
 "--source-ssl-root-cert"

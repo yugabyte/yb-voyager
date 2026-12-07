@@ -40,6 +40,7 @@ import (
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/noopcp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/ybaeon"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/yugabyted"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/yugabytedb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/lockfile"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
@@ -72,19 +73,30 @@ var envVarValuesToObfuscateInLogs = []string{
 	"SOURCE_DB_PASSWORD",
 	"TARGET_DB_PASSWORD",
 	"SOURCE_REPLICA_DB_PASSWORD",
+	yugabytedb.DB_CONN_STRING_ENV_VAR,
 }
 
 var configKeyValuesToObfuscateInLogs = []string{
 	"source.db-password",
 	"target.db-password",
 	"source-replica.db-password",
+	"yugabytedb-control-plane.db-conn-string",
 }
 
 var rootCmd = &cobra.Command{
 	Use:   "yb-voyager",
 	Short: "A CLI based migration engine to migrate complete database(schema + data) from some source database to YugabyteDB",
 	Long: `A CLI based migration engine for complete database migration from a source database to YugabyteDB. Currently supported source databases are Oracle, MySQL, PostgreSQL.
-Refer to docs (https://docs.yugabyte.com/preview/migrate/) for more details like setting up source/target, migration workflow etc.`,
+Refer to docs (https://docs.yugabyte.com/preview/migrate/) for more details like setting up source/target, migration workflow etc.
+
+Migrate with an AI agent:
+  The yb-voyager agent skill guides an AI coding agent through a PostgreSQL to YugabyteDB migration, phase by phase, asking for your approval between phases.
+  Install it for any agent:
+    npx skills add yugabyte/yugabytedb-skills -s yb-voyager
+  Or, in Claude Code, install it as a plugin:
+    /plugin marketplace add yugabyte/yugabytedb-skills
+    /plugin install yb-voyager@yugabytedb-skills
+  More details: https://github.com/yugabyte/yugabytedb-skills#readme`,
 
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		suppressInfoMessages = cmd.Name() == "assess-migration"
@@ -199,6 +211,16 @@ Refer to docs (https://docs.yugabyte.com/preview/migrate/) for more details like
 			if err != nil {
 				utils.ErrExit("ERROR: setting up control plane: %w", err)
 			}
+
+			if step, ok := cp.StepForCommand(currentCommand, bool(flagPostSnapshotImport)); ok {
+				err = controlPlane.ClaimStep(stepClaimMigrationUUID, step, func(err error) {
+					utils.ErrExit("control plane step lost: %w", err)
+				})
+				if err != nil {
+					utils.ErrExit("claim step %s: %w", step, err)
+				}
+				atexit.Register(closeStepOnExit)
+			}
 		}
 
 		// Log the flag values set from the config file
@@ -237,10 +259,34 @@ Refer to docs (https://docs.yugabyte.com/preview/migrate/) for more details like
 			lockFile.Unlock()
 		}
 		if shouldRunPersistentPreRun(cmd) {
-			controlPlane.Finalize()
+			finalizeAndCloseStep()
 		}
 		atexit.Exit(0)
 	},
+}
+
+// finalizeAndCloseStep writes the queued control plane events, then closes the step.
+func finalizeAndCloseStep() {
+	controlPlane.Finalize()
+	// A command interrupted by a signal returns normally too, racing the exit
+	// handler's failed close; it must not be recorded as succeeded.
+	var runErr error
+	if ProcessShutdownRequested.Load() {
+		runErr = goerrors.Errorf("interrupted by a signal")
+	}
+	if err := controlPlane.CloseStep(runErr); err != nil {
+		log.Errorf("Could not close the control plane step execution: %v", err)
+	}
+}
+
+func closeStepOnExit() {
+	runErr := utils.ErrExitErr
+	if runErr == nil {
+		runErr = goerrors.Errorf("command was interrupted before it completed")
+	}
+	if err := controlPlane.CloseStep(runErr); err != nil {
+		log.Errorf("Could not close the control plane step execution: %v", err)
+	}
 }
 
 var liveMigrationIterationCommandList = []string{
@@ -600,6 +646,18 @@ func setControlPlane(cpType string) error {
 			return fmt.Errorf("initialize yugabyted control plane for visualization: %w", err)
 		}
 		log.Infof("Yugabyted control plane initialized successfully")
+	case YUGABYTEDB_CONTROL_PLANE:
+		ybdbConnString := os.Getenv(yugabytedb.DB_CONN_STRING_ENV_VAR)
+		if ybdbConnString == "" {
+			return goerrors.Errorf("yugabytedb-control-plane.db-conn-string config param (or %s environment variable) needs to be set if control plane type is 'yugabytedb'.", yugabytedb.DB_CONN_STRING_ENV_VAR)
+		}
+		controlPlane = yugabytedb.New(exportDir)
+		log.Infof("Migration UUID %s", migrationUUID)
+		err := controlPlane.Init()
+		if err != nil {
+			return fmt.Errorf("initialize yugabytedb control plane for visualization: %w", err)
+		}
+		log.Infof("YugabyteDB control plane initialized successfully")
 	case YBAEON:
 		// Get YB-Aeon config from nested section
 		// Default to production domain if not specified in config
