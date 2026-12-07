@@ -95,7 +95,11 @@ Full design: `design-specs/cp-step-claiming.md`.
   new snapshot. A changes-only import still writes `data.snapshot_imported`
   when it ends. `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration
-  column.
+  column. Both streams also get the `cdc_*` counts.
+- **CDC counts can lag or be lost.** An unchanged count is not re-sent, so a
+  failed write stays stale until the count changes or streaming stops. The
+  final write is queued, and a cutover that hands off with `syscall.Exec`
+  does not wait for it.
 - **Every failed write is retried.** `exec` makes 5 attempts for any error,
   including ones the server will reject each time, reconnecting between
   attempts, with no connect or statement timeout. `Finalize` waits for every
