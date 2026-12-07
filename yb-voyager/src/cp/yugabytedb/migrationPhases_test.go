@@ -62,6 +62,45 @@ func TestExportChangesPhase(t *testing.T) {
 	assert.Equal(t, "data.snapshot_exported", migrationPhases[SNAPSHOT_EXPORT_EVENT_TYPE].doneEntry)
 }
 
+func TestImportChangesPhase(t *testing.T) {
+	phase := migrationPhases["IMPORT CHANGES"]
+	assert.Equal(t, "data.changes_import_started", phase.startedEntry)
+	assert.Equal(t, "data.changes_imported", phase.doneEntry)
+	assert.Equal(t, "", phase.metadataKind)
+	assert.Equal(t, controlPlane.STEP_IMPORT_DATA_TO_TARGET, stepForEventType["IMPORT CHANGES"])
+	assert.Equal(t, "data.snapshot_imported", migrationPhases[SNAPSHOT_IMPORT_EVENT_TYPE].doneEntry)
+}
+
+func TestChangesImportStartedCompletesTheSnapshotOnlyWhenOneWasImported(t *testing.T) {
+	for _, snapshotImported := range []bool{true, false} {
+		ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 1)}
+		id := uuid.New()
+		ydb.ChangesImportStarted(&controlPlane.ChangesImportStartedEvent{
+			BaseEvent:        controlPlane.BaseEvent{EventType: "IMPORT CHANGES", MigrationUUID: id},
+			SnapshotImported: snapshotImported,
+		})
+		event := <-ydb.eventChan
+		ydb.waitGroup.Done()
+		want := ""
+		if snapshotImported {
+			want = "IMPORT DATA"
+		}
+		assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "IMPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: want}, event)
+	}
+}
+
+func TestSnapshotImportStartedIsNotRecordedWithoutASnapshotToImport(t *testing.T) {
+	ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 2)}
+	id := uuid.New()
+	base := controlPlane.BaseEvent{EventType: "IMPORT DATA", MigrationUUID: id}
+	ydb.SnapshotImportStarted(&controlPlane.SnapshotImportStartedEvent{BaseEvent: base, NoSnapshotToImport: true})
+	ydb.SnapshotImportStarted(&controlPlane.SnapshotImportStartedEvent{BaseEvent: base})
+	require.Len(t, ydb.eventChan, 1)
+	event := <-ydb.eventChan
+	ydb.waitGroup.Done()
+	assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "IMPORT DATA", Status: STATUS_IN_PROGRESS}, event)
+}
+
 func TestChangesExportStartedCompletesTheSnapshotOnlyWhenDebeziumExportedIt(t *testing.T) {
 	for _, snapshotExported := range []bool{true, false} {
 		ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 1)}

@@ -283,11 +283,28 @@ func (cp *YugabyteDB) ArchiveChangesCompleted(archiveChangesEvent *controlPlane.
 }
 
 func (cp *YugabyteDB) SnapshotImportStarted(snapshotImportEvent *controlPlane.SnapshotImportStartedEvent) {
+	// Writing the started entry would unset data.snapshot_imported on a resume
+	// after the snapshot finished.
+	if snapshotImportEvent.NoSnapshotToImport {
+		return
+	}
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, STATUS_IN_PROGRESS, "")
 }
 
 func (cp *YugabyteDB) SnapshotImportCompleted(snapshotImportEvent *controlPlane.SnapshotImportCompletedEvent) {
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, STATUS_COMPLETED, "")
+}
+
+func (cp *YugabyteDB) ChangesImportStarted(changesImportEvent *controlPlane.ChangesImportStartedEvent) {
+	migrationEvent := MigrationEvent{
+		MigrationUUID: changesImportEvent.MigrationUUID,
+		EventType:     changesImportEvent.EventType,
+		Status:        STATUS_IN_PROGRESS,
+	}
+	if changesImportEvent.SnapshotImported {
+		migrationEvent.CompletesPhase = SNAPSHOT_IMPORT_EVENT_TYPE
+	}
+	cp.publishMigrationEvent(migrationEvent)
 }
 
 func (cp *YugabyteDB) UpdateImportedRowCount(
@@ -443,6 +460,7 @@ type migrationPhase struct {
 }
 
 const SNAPSHOT_EXPORT_EVENT_TYPE = "EXPORT DATA"
+const SNAPSHOT_IMPORT_EVENT_TYPE = "IMPORT DATA"
 
 // Keyed by the event type of controlPlane.BaseEvent.
 var migrationPhases = map[string]migrationPhase{
@@ -455,6 +473,7 @@ var migrationPhases = map[string]migrationPhase{
 	"FINALIZE SCHEMA":  {"schema.finalize_started", "schema.finalized", "", nil},
 	"ARCHIVE CHANGES":  {"data.changes_archive_started", "data.changes_archived", "", nil},
 	"EXPORT CHANGES":   {"data.changes_export_started", "data.changes_exported", "", nil},
+	"IMPORT CHANGES":   {"data.changes_import_started", "data.changes_imported", "", nil},
 }
 
 func payloadVersionFromDocument(payload string) (string, error) {

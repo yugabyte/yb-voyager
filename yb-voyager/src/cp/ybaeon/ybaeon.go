@@ -455,6 +455,11 @@ func (ybaeon *YBAeon) SnapshotImportCompleted(event *controlPlane.SnapshotImport
 	ybaeon.createAndSendEvent(&event.BaseEvent, "COMPLETED", nil)
 }
 
+// ybaeon never received a streaming-start event for a live import; it still
+// gets SnapshotImportStarted/Completed as before.
+func (ybaeon *YBAeon) ChangesImportStarted(event *controlPlane.ChangesImportStartedEvent) {
+}
+
 func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImportedRowCountEvent) {
 	ybaeon.Mutex.Lock()
 	defer ybaeon.Mutex.Unlock()

@@ -327,6 +327,11 @@ func (cp *YugabyteD) SnapshotImportCompleted(snapshotImportEvent *controlPlane.S
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, "COMPLETED", "")
 }
 
+// yugabyted never received a streaming-start event for a live import; it still
+// gets SnapshotImportStarted/Completed as before.
+func (cp *YugabyteD) ChangesImportStarted(changesImportEvent *controlPlane.ChangesImportStartedEvent) {
+}
+
 func (cp *YugabyteD) UpdateImportedRowCount(
 	snapshotImportTableMetrics []*controlPlane.UpdateImportedRowCountEvent) {
 

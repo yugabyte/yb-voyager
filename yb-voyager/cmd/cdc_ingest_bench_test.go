@@ -37,6 +37,7 @@ import (
 	"testing"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/callhome"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/noopcp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/tgtdb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
@@ -69,6 +70,8 @@ func BenchmarkCDCIngest(b *testing.B) {
 			sqlname.SourceDBType = sourceDBType
 			importerRole = TARGET_DB_IMPORTER_ROLE
 			callhome.SendDiagnostics = false
+			// streamChanges reports to the control plane
+			controlPlane = noopcp.New()
 			disablePb = true
 			// production default resolution for tables without expression-based
 			// unique indexes; avoids the target-DB query of the "auto" path

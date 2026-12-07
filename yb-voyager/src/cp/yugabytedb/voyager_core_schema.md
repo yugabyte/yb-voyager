@@ -71,6 +71,7 @@ Each command sets one entry when its phase starts and one when it completes:
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
 | archive changes | `data.changes_archive_started` | `data.changes_archived` |
 | export data, live (source exporter) | `data.changes_export_started` | `data.changes_exported` |
+| import data, live (target importer) | `data.changes_import_started` | `data.changes_imported` |
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
@@ -90,6 +91,20 @@ snapshot entries too, then the changes entries:
   when streaming starts, which are already true.
 - `data.changes_exported` is not written yet.
 - Only the source exporter writes these; `export data from target` does not.
+
+A live `import data` writes the snapshot entries too, then the changes entries:
+
+- `data.snapshot_import_started` is written when the import starts.
+- `data.snapshot_imported` and `data.changes_import_started` are written in
+  one statement when the snapshot is loaded and streaming starts.
+- `--export-type changes-only` writes only `data.changes_import_started`.
+- A resumed import (no `--start-clean`) whose snapshot is already loaded does
+  not write `data.snapshot_import_started` again. It re-writes the entries set
+  when streaming starts, which are already true.
+- `data.snapshot_imported` is written again when `import data` ends without
+  fall-back or fall-forward. `data.changes_imported` is not written yet.
+- Only the target importer writes these; `import data to source` and
+  `import data to source-replica` do not.
 
 `archive changes` runs during a live migration. It writes its started entry
 when archiving begins and its done entry once every pending change is archived,

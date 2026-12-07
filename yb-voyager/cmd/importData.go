@@ -1228,6 +1228,8 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
 		importDataStartEvent := createSnapshotImportStartedEvent()
+		importDataStartEvent.NoSnapshotToImport = liveImportHasNoSnapshotToImport(importType, bool(startClean), importFileTasks,
+			NewImportDataState(exportDir).GetFileImportState)
 		controlPlane.SnapshotImportStarted(&importDataStartEvent)
 	}
 	err = updateTargetConfInMigrationStatus()
@@ -2477,6 +2479,42 @@ func createSnapshotImportCompletedEvent() cp.SnapshotImportCompletedEvent {
 	result := cp.SnapshotImportCompletedEvent{}
 	initBaseTargetEvent(&result.BaseEvent, "IMPORT DATA")
 	return result
+}
+
+// Without --start-clean, a live import whose every task is already completed
+// imports no snapshot: importSnapshotData classifies the tasks the same way and
+// finds nothing left to import. Errors and offline imports report as before.
+func liveImportHasNoSnapshotToImport(importType string, startClean bool, tasks []*ImportFileTask,
+	fileImportState func(filePath string, tableNameTup sqlname.NameTuple) (FileImportState, error)) bool {
+	if !changeStreamingIsEnabled(importType) {
+		return false
+	}
+	if importType == CHANGES_ONLY {
+		return true
+	}
+	if startClean || len(tasks) == 0 {
+		return false
+	}
+	for _, task := range tasks {
+		state, err := fileImportState(task.FilePath, task.TableNameTup)
+		if err != nil {
+			log.Warnf("reporting the snapshot import start to the control plane: %v", err)
+			return false
+		}
+		if state != FILE_IMPORT_COMPLETED && state != FILE_IMPORT_COMPLETED_WITH_ERRORS {
+			return false
+		}
+	}
+	return true
+}
+
+// Sent each time a live import to target starts streaming, including on resume:
+// the entries it sets are already true then, and re-setting them restores any
+// write a crash lost.
+func sendChangesImportStartedEvent(snapshotImported bool) {
+	event := cp.ChangesImportStartedEvent{SnapshotImported: snapshotImported}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
+	controlPlane.ChangesImportStarted(&event)
 }
 
 // createInitialImportDataTableMetrics sets table-scope metrics (totals, expected

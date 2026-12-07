@@ -97,6 +97,9 @@ func (cp *NoopControlPlane) UpdateImportedRowCount(
 func (cp *NoopControlPlane) SnapshotImportCompleted(snapshotImportEvent *cp.SnapshotImportCompletedEvent) {
 }
 
+func (cp *NoopControlPlane) ChangesImportStarted(changesImportEvent *cp.ChangesImportStartedEvent) {
+}
+
 func (cp *NoopControlPlane) MigrationEnded(migrationEndedEvent *cp.MigrationEndedEvent) {
 }
 

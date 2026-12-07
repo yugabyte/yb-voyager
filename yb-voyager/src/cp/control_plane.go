@@ -101,6 +101,9 @@ type ControlPlane interface {
 	UpdateImportedRowCount([]*UpdateImportedRowCountEvent)
 	SnapshotImportCompleted(*SnapshotImportCompletedEvent)
 
+	// Live import to target only; only the yugabytedb control plane records it.
+	ChangesImportStarted(*ChangesImportStartedEvent)
+
 	MigrationEnded(*MigrationEndedEvent)
 
 	// ClaimStep, CloseStep and ChildProcessEnv are the step claiming hooks; see
@@ -291,6 +294,9 @@ type ArchiveChangesCompletedEvent struct {
 
 type SnapshotImportStartedEvent struct {
 	BaseEvent
+	// A live import that imports no snapshot this run: changes-only, or resumed
+	// after its snapshot finished. Only the yugabytedb control plane reads it.
+	NoSnapshotToImport bool
 }
 
 type UpdateImportedRowCountEvent struct {
@@ -299,6 +305,14 @@ type UpdateImportedRowCountEvent struct {
 
 type SnapshotImportCompletedEvent struct {
 	BaseEvent
+}
+
+// Sent when a live import starts streaming changes.
+type ChangesImportStartedEvent struct {
+	BaseEvent
+	// The import loaded a snapshot before streaming, so the snapshot is
+	// recorded as imported in the same write.
+	SnapshotImported bool
 }
 
 type MigrationEndedEvent struct {
