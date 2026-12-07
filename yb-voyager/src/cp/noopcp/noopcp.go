@@ -100,6 +100,9 @@ func (cp *NoopControlPlane) SnapshotImportCompleted(snapshotImportEvent *cp.Snap
 func (cp *NoopControlPlane) ChangesImportStarted(changesImportEvent *cp.ChangesImportStartedEvent) {
 }
 
+func (cp *NoopControlPlane) UpdateCDCEventCounts(events []*cp.UpdateCDCEventCountsEvent) {
+}
+
 func (cp *NoopControlPlane) MigrationEnded(migrationEndedEvent *cp.MigrationEndedEvent) {
 }
 

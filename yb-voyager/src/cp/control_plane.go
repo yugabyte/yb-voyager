@@ -104,6 +104,10 @@ type ControlPlane interface {
 	// Live import to target only; only the yugabytedb control plane records it.
 	ChangesImportStarted(*ChangesImportStartedEvent)
 
+	// Live source export and live import to target only; only the yugabytedb
+	// control plane records them.
+	UpdateCDCEventCounts([]*UpdateCDCEventCountsEvent)
+
 	MigrationEnded(*MigrationEndedEvent)
 
 	// ClaimStep, CloseStep and ChildProcessEnv are the step claiming hooks; see
@@ -313,6 +317,19 @@ type ChangesImportStartedEvent struct {
 	// The import loaded a snapshot before streaming, so the snapshot is
 	// recorded as imported in the same write.
 	SnapshotImported bool
+}
+
+// One table's CDC event counts, cumulative over the migration. EventType is
+// "EXPORT CHANGES" (exported by the source exporter) or "IMPORT CHANGES"
+// (applied by the target importer). SchemaNames holds the table's schema.
+type UpdateCDCEventCountsEvent struct {
+	BaseEvent
+	TableName string
+	Inserts   int64
+	Updates   int64
+	Deletes   int64
+	// Streaming stopped: record it whatever the throttle says.
+	Final bool
 }
 
 type MigrationEndedEvent struct {

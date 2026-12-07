@@ -157,6 +157,16 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 		return fmt.Errorf("failed to initialize stats reporter: %w", err)
 	}
 
+	// After InitLiveMigrationState, which resets the per-table stats on --start-clean.
+	if importerRole == TARGET_DB_IMPORTER_ROLE {
+		cdcCounts := startLiveImportCDCCounts(state, tableNames)
+		// Every processEvents goroutine has finished by the time streamChanges returns.
+		defer func() {
+			cdcCounts.Stop()
+			liveImportAppliedCounts = nil
+		}()
+	}
+
 	tablePartitionKeyMap, err := getCdcPartitioningStrategyPerTable(tableNames)
 	if err != nil {
 		return fmt.Errorf("error handling cdc partitioning strategy: %w", err)
@@ -640,6 +650,7 @@ func processEvents(chanNo int, evChan chan *tgtdb.Event, lastAppliedVsn int64, d
 		}
 		conflictDetectionCache.RemoveEvents(eventBatch.Events...)
 		statsReporter.BatchImported(eventBatch.EventCounts.NumInserts, eventBatch.EventCounts.NumUpdates, eventBatch.EventCounts.NumDeletes)
+		liveImportAppliedCounts.batchApplied(eventBatch)
 		log.Debugf("processEvents from channel %v: Executed Batch of size - %d successfully in time %s",
 			chanNo, len(batch), time.Since(start).String())
 	}
