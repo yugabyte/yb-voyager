@@ -245,8 +245,8 @@ type FinalizeSchemaCompletedEvent struct {
 	BaseEvent
 }
 
-// AsImportSchemaStartedEvent is the event control planes without a finalize
-// phase of their own record for finalize, as they did before it had one.
+// AsImportSchemaStartedEvent is what control planes without a finalize phase
+// of their own (yugabyted, ybaeon) record for finalize.
 func (e *FinalizeSchemaStartedEvent) AsImportSchemaStartedEvent() *ImportSchemaStartedEvent {
 	event := ImportSchemaStartedEvent{BaseEvent: e.BaseEvent}
 	event.EventType = "IMPORT SCHEMA"
