@@ -39,3 +39,11 @@ func TestFinalizeSchemaPhase(t *testing.T) {
 	assert.Equal(t, "", phase.metadataKind)
 	assert.Equal(t, controlPlane.STEP_FINALIZE_SCHEMA, stepForEventType["FINALIZE SCHEMA"])
 }
+
+func TestArchiveChangesPhase(t *testing.T) {
+	phase := migrationPhases["ARCHIVE CHANGES"]
+	assert.Equal(t, "data.changes_archive_started", phase.startedEntry)
+	assert.Equal(t, "data.changes_archived", phase.doneEntry)
+	assert.Equal(t, "", phase.metadataKind)
+	assert.Equal(t, controlPlane.STEP_ARCHIVE_CHANGES, stepForEventType["ARCHIVE CHANGES"])
+}

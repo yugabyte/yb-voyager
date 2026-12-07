@@ -251,6 +251,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"IMPORT SCHEMA", "", "schema.import_started", "schema.imported"},
 			{"IMPORT DATA", "", "data.snapshot_import_started", "data.snapshot_imported"},
 			{"FINALIZE SCHEMA", "", "schema.finalize_started", "schema.finalized"},
+			{"ARCHIVE CHANGES", "", "data.changes_archive_started", "data.changes_archived"},
 		} {
 			phaseUUID := uuid.New()
 			require.NoError(t, controlPlane.sendMigrationEvent(MigrationEvent{

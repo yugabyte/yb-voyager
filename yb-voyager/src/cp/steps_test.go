@@ -37,6 +37,8 @@ func TestStepForCommand(t *testing.T) {
 		{name: "import schema", commandPath: "yb-voyager import schema", wantStep: "import-schema", wantClaims: true},
 		{name: "import schema post snapshot", commandPath: "yb-voyager import schema", postSnapshot: true, wantStep: "finalize-schema", wantClaims: true},
 		{name: "finalize", commandPath: "yb-voyager finalize-schema-post-data-import", wantStep: "finalize-schema", wantClaims: true},
+		{name: "archive changes", commandPath: "yb-voyager archive changes", wantStep: "archive-changes", wantClaims: true},
+		{name: "archive parent command", commandPath: "yb-voyager archive"},
 		{name: "end migration", commandPath: "yb-voyager end migration", wantStep: "end-migration", wantClaims: true},
 		{name: "export data", commandPath: "yb-voyager export data", wantStep: "export-data-from-source", wantClaims: true},
 		{name: "export data from source", commandPath: "yb-voyager export data from source", wantStep: "export-data-from-source", wantClaims: true},

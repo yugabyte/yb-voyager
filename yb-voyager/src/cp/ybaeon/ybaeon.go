@@ -432,6 +432,13 @@ func (ybaeon *YBAeon) FinalizeSchemaCompleted(event *controlPlane.FinalizeSchema
 	ybaeon.ImportSchemaCompleted(event.AsImportSchemaCompletedEvent())
 }
 
+// ybaeon has no archive changes phase; it never received these events.
+func (ybaeon *YBAeon) ArchiveChangesStarted(event *controlPlane.ArchiveChangesStartedEvent) {
+}
+
+func (ybaeon *YBAeon) ArchiveChangesCompleted(event *controlPlane.ArchiveChangesCompletedEvent) {
+}
+
 func (ybaeon *YBAeon) SnapshotImportStarted(event *controlPlane.SnapshotImportStartedEvent) {
 	ybaeon.createAndSendEvent(&event.BaseEvent, "IN PROGRESS", nil)
 }
