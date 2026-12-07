@@ -121,9 +121,17 @@ func cdcCountsEvents(eventType string, counts *utils.StructMap[sqlname.NameTuple
 var liveExportCDCCounts *cdcCountsReporter
 
 func startLiveExportCDCCounts() {
-	liveExportCDCCounts = startCDCCountsReporter("EXPORT CHANGES", func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+	liveExportCDCCounts = startExportCDCCountsReporter(func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
 		return metaDB.GetExportedEventsStatsForExporterRole(SOURCE_DB_EXPORTER_ROLE)
 	}, cdcCountsReportInterval)
+}
+
+// Returns nil, and never reads, when the control plane does not record CDC counts.
+func startExportCDCCountsReporter(read cdcCountsReader, interval time.Duration) *cdcCountsReporter {
+	if !controlPlane.WantsCDCEventCounts() {
+		return nil
+	}
+	return startCDCCountsReporter("EXPORT CHANGES", read, interval)
 }
 
 // appliedCDCCounts holds the target importer's cumulative applied counts per
@@ -178,15 +186,26 @@ func (a *appliedCDCCounts) snapshot() (*utils.StructMap[sqlname.NameTuple, *tgtd
 // processEvents goroutine starts; nil otherwise.
 var liveImportAppliedCounts *appliedCDCCounts
 
-// startLiveImportCDCCounts starts reporting the target importer's applied
-// counts, or returns nil (and reports nothing) when they cannot be seeded.
 func startLiveImportCDCCounts(state *ImportDataState, tableNames []sqlname.NameTuple) *cdcCountsReporter {
+	return startImportCDCCountsReporter(func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+		return state.GetImportedEventsStatsForTableList(tableNames, migrationUUID)
+	}, cdcCountsReportInterval)
+}
+
+// startImportCDCCountsReporter starts reporting the target importer's applied
+// counts. It returns nil, and leaves the per-batch accounting off, when the
+// control plane does not record CDC counts (without reading the seed) or the
+// seed cannot be read.
+func startImportCDCCountsReporter(readSeed cdcCountsReader, interval time.Duration) *cdcCountsReporter {
 	liveImportAppliedCounts = nil
-	seed, err := state.GetImportedEventsStatsForTableList(tableNames, migrationUUID)
+	if !controlPlane.WantsCDCEventCounts() {
+		return nil
+	}
+	seed, err := readSeed()
 	if err != nil {
 		log.Warnf("not reporting applied CDC counts to the control plane: %v", err)
 		return nil
 	}
 	liveImportAppliedCounts = newAppliedCDCCounts(seed)
-	return startCDCCountsReporter("IMPORT CHANGES", liveImportAppliedCounts.snapshot, cdcCountsReportInterval)
+	return startCDCCountsReporter("IMPORT CHANGES", liveImportAppliedCounts.snapshot, interval)
 }

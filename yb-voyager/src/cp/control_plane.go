@@ -105,8 +105,10 @@ type ControlPlane interface {
 	ChangesImportStarted(*ChangesImportStartedEvent)
 
 	// Live source export and live import to target only; only the yugabytedb
-	// control plane records them.
+	// control plane records them. cmd counts nothing for them unless
+	// WantsCDCEventCounts is true.
 	UpdateCDCEventCounts([]*UpdateCDCEventCountsEvent)
+	WantsCDCEventCounts() bool
 
 	MigrationEnded(*MigrationEndedEvent)
 

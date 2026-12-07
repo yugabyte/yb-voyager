@@ -352,6 +352,10 @@ func (cp *YugabyteDB) UpdateImportedRowCount(
 	}
 }
 
+func (cp *YugabyteDB) WantsCDCEventCounts() bool {
+	return true
+}
+
 func (cp *YugabyteDB) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventCountsEvent) {
 	cp.Mutex.Lock()
 	defer cp.Mutex.Unlock()

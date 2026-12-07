@@ -337,6 +337,10 @@ func (cp *YugabyteD) ChangesImportStarted(changesImportEvent *controlPlane.Chang
 func (cp *YugabyteD) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventCountsEvent) {
 }
 
+func (cp *YugabyteD) WantsCDCEventCounts() bool {
+	return false
+}
+
 func (cp *YugabyteD) UpdateImportedRowCount(
 	snapshotImportTableMetrics []*controlPlane.UpdateImportedRowCountEvent) {
 

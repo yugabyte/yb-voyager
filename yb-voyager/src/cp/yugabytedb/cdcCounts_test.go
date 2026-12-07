@@ -142,3 +142,7 @@ func TestUpdateCDCEventCountsDroppedIsSentAgain(t *testing.T) {
 	assert.Empty(t, ydb.lastCDCCounts)
 	ydb.waitGroup.Wait()
 }
+
+func TestYugabyteDBWantsCDCEventCounts(t *testing.T) {
+	assert.True(t, (&YugabyteDB{}).WantsCDCEventCounts())
+}

@@ -465,6 +465,10 @@ func (ybaeon *YBAeon) ChangesImportStarted(event *controlPlane.ChangesImportStar
 func (ybaeon *YBAeon) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventCountsEvent) {
 }
 
+func (ybaeon *YBAeon) WantsCDCEventCounts() bool {
+	return false
+}
+
 func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImportedRowCountEvent) {
 	ybaeon.Mutex.Lock()
 	defer ybaeon.Mutex.Unlock()

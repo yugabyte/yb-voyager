@@ -103,6 +103,10 @@ func (cp *NoopControlPlane) ChangesImportStarted(changesImportEvent *cp.ChangesI
 func (cp *NoopControlPlane) UpdateCDCEventCounts(events []*cp.UpdateCDCEventCountsEvent) {
 }
 
+func (cp *NoopControlPlane) WantsCDCEventCounts() bool {
+	return false
+}
+
 func (cp *NoopControlPlane) MigrationEnded(migrationEndedEvent *cp.MigrationEndedEvent) {
 }
 

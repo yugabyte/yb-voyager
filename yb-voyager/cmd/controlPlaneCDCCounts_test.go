@@ -21,6 +21,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -37,6 +38,7 @@ import (
 
 type cdcCountsRecorder struct {
 	*noopcp.NoopControlPlane
+	wants bool
 	mu    sync.Mutex
 	calls [][]cp.UpdateCDCEventCountsEvent
 }
@@ -52,6 +54,10 @@ func (r *cdcCountsRecorder) UpdateCDCEventCounts(events []*cp.UpdateCDCEventCoun
 	r.calls = append(r.calls, call)
 }
 
+func (r *cdcCountsRecorder) WantsCDCEventCounts() bool {
+	return r.wants
+}
+
 func (r *cdcCountsRecorder) recorded() [][]cp.UpdateCDCEventCountsEvent {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -61,7 +67,7 @@ func (r *cdcCountsRecorder) recorded() [][]cp.UpdateCDCEventCountsEvent {
 func useCDCCountsRecorder(t *testing.T) *cdcCountsRecorder {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
-	recorder := &cdcCountsRecorder{NoopControlPlane: noopcp.New()}
+	recorder := &cdcCountsRecorder{NoopControlPlane: noopcp.New(), wants: true}
 	controlPlane = recorder
 	migrationUUID = uuid.New()
 	return recorder
@@ -157,4 +163,60 @@ func TestAppliedCDCCountsAddsCommittedBatchesToTheSeed(t *testing.T) {
 	assert.Equal(t, int64(11), ordersCount.NumInserts)
 	seedOrders, _ := seed.Get(orders)
 	assert.Equal(t, int64(10), seedOrders.NumInserts)
+}
+
+func countingCDCReader(reads *atomic.Int64, counts map[sqlname.NameTuple]tgtdb.EventCounter) cdcCountsReader {
+	return func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+		reads.Add(1)
+		return cdcCounts(counts), nil
+	}
+}
+
+func TestCDCCountingIsOffWithoutTheCapability(t *testing.T) {
+	recorder := useCDCCountsRecorder(t)
+	recorder.wants = false
+	orders := cdcTestTable("public", "orders")
+	var exportReads, importReads atomic.Int64
+
+	exportReporter := startExportCDCCountsReporter(countingCDCReader(&exportReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
+	importReporter := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
+	assert.Nil(t, exportReporter)
+	assert.Nil(t, importReporter)
+	assert.Nil(t, liveImportAppliedCounts)
+
+	time.Sleep(20 * time.Millisecond)
+	exportReporter.Stop()
+	importReporter.Stop()
+	liveImportAppliedCounts.batchApplied(tgtdb.NewEventBatch([]*tgtdb.Event{{Op: "c", TableNameTup: orders}}, 0))
+	assert.Zero(t, exportReads.Load())
+	assert.Zero(t, importReads.Load())
+	assert.Empty(t, recorder.recorded())
+}
+
+func TestCDCCountingRunsWithTheCapability(t *testing.T) {
+	recorder := useCDCCountsRecorder(t)
+	t.Cleanup(func() { liveImportAppliedCounts = nil })
+	orders := cdcTestTable("public", "orders")
+	var exportReads, importReads atomic.Int64
+
+	exportReporter := startExportCDCCountsReporter(countingCDCReader(&exportReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 4}}), time.Hour)
+	importReporter := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Hour)
+	require.NotNil(t, exportReporter)
+	require.NotNil(t, importReporter)
+	require.NotNil(t, liveImportAppliedCounts)
+	assert.Equal(t, int64(1), importReads.Load(), "the seed is read once")
+
+	liveImportAppliedCounts.batchApplied(tgtdb.NewEventBatch([]*tgtdb.Event{{Op: "c", TableNameTup: orders}}, 0))
+	exportReporter.Stop()
+	importReporter.Stop()
+
+	assert.Equal(t, int64(1), exportReads.Load())
+	assert.Equal(t, int64(1), importReads.Load())
+	calls := recorder.recorded()
+	require.Len(t, calls, 2)
+	assert.Equal(t, "EXPORT CHANGES", calls[0][0].EventType)
+	assert.Equal(t, int64(4), calls[0][0].Inserts)
+	assert.Equal(t, "IMPORT CHANGES", calls[1][0].EventType)
+	assert.Equal(t, int64(2), calls[1][0].Inserts)
+	assert.True(t, calls[1][0].Final)
 }
