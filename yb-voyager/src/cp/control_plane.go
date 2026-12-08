@@ -43,12 +43,6 @@ var UPDATE_ROW_COUNT_STATUS_STR_TO_INT = map[string]int{
 	"COMPLETED":   3,
 }
 
-// Event types that control planes match on to pick a phase and a step.
-const (
-	EVENT_TYPE_IMPORT_SCHEMA   = "IMPORT SCHEMA"
-	EVENT_TYPE_FINALIZE_SCHEMA = "FINALIZE SCHEMA"
-)
-
 // Migration phase mappings
 var MIGRATION_PHASE_MAP = map[string]int{
 	"ASSESS MIGRATION": 1,
@@ -286,13 +280,13 @@ type FinalizeSchemaCompletedEvent struct {
 // of their own (yugabyted, ybaeon) record for finalize.
 func (e *FinalizeSchemaStartedEvent) AsImportSchemaStartedEvent() *ImportSchemaStartedEvent {
 	event := ImportSchemaStartedEvent{BaseEvent: e.BaseEvent}
-	event.EventType = EVENT_TYPE_IMPORT_SCHEMA
+	event.EventType = "IMPORT SCHEMA"
 	return &event
 }
 
 func (e *FinalizeSchemaCompletedEvent) AsImportSchemaCompletedEvent() *ImportSchemaCompletedEvent {
 	event := ImportSchemaCompletedEvent{BaseEvent: e.BaseEvent}
-	event.EventType = EVENT_TYPE_IMPORT_SCHEMA
+	event.EventType = "IMPORT SCHEMA"
 	return &event
 }
 
