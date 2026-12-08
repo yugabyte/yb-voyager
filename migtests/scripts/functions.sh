@@ -703,43 +703,6 @@ wait_for_string_in_file() {
     done
 }
 
-# Usage: wait_for_snapshot_import <importer_db_type> [timeout_seconds]
-# Supported importer_db_type values: target, source-replica
-wait_for_snapshot_import() {
-    local importer_db_type="$1"
-    local timeout_seconds="${2:-300}"
-    local report_file="${EXPORT_DIR}/reports/data-migration-report.json"
-
-    local start_time=$(date +%s)
-
-    step "Wait for snapshot import to ${importer_db_type}"
-
-    while true; do
-        local current_time=$(date +%s)
-        local elapsed=$((current_time - start_time))
-
-        if [ $elapsed -ge $timeout_seconds ]; then
-            echo "Timeout reached ($timeout_seconds seconds). Snapshot import to ${importer_db_type} not complete."
-            cat "$report_file" 2>/dev/null
-            return 1
-        fi
-
-        # The report command fails until import data has registered its state, so failures are retried.
-        get_data_migration_report >/dev/null 2>&1 || true
-        if [ -s "$report_file" ] && jq -e --arg importer "$importer_db_type" '
-            (map(select(.db_type == "source")) | map({key: .table_name, value: .exported_snapshot_rows}) | from_entries) as $exported
-            | (map(select(.db_type == $importer)) | map({key: .table_name, value: .imported_snapshot_rows}) | from_entries) as $imported
-            | ($exported | length) > 0 and all($exported | to_entries[]; $imported[.key] == .value)
-        ' "$report_file" >/dev/null 2>&1; then
-            echo "Snapshot import to ${importer_db_type} complete."
-            return 0
-        fi
-
-        echo "Waiting for snapshot import to ${importer_db_type}..."
-        sleep 3
-    done
-}
-
 
 # Helper function to read expected event count from metadata file
 # Usage: get_expected_event_count <exporter_db>
