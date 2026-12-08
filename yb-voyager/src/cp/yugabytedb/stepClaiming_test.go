@@ -340,6 +340,23 @@ func TestStepClaiming(t *testing.T) {
 		assert.NotContains(t, stampedEntries(t, migrationID), "assessment.completed")
 	})
 
+	t.Run("finalize's done event, not import schema's, can fail finalize-schema", func(t *testing.T) {
+		migrationID := uuid.New()
+		withOperation(t, plan(t, migrationID, cp.STEP_FINALIZE_SCHEMA))
+		controlPlane := newControlPlane(t)
+		require.NoError(t, controlPlane.claimStep(migrationID, cp.STEP_FINALIZE_SCHEMA, neverLost(t)))
+		assert.Nil(t, controlPlane.stepExecutionOwningDoneEvent("IMPORT SCHEMA"))
+		held := controlPlane.stepExecutionOwningDoneEvent("FINALIZE SCHEMA")
+		require.NotNil(t, held)
+
+		held.recordDoneErr(errors.New("writing schema.finalized failed"))
+		require.NoError(t, controlPlane.CloseStep(nil))
+		got := attempts(t, migrationID, cp.STEP_FINALIZE_SCHEMA)
+		require.Len(t, got, 1)
+		assert.Equal(t, "failed", got[0].status)
+		assert.Contains(t, got[0].errorMessage.String, "writing schema.finalized failed")
+	})
+
 	t.Run("a command error wins over a failed done write", func(t *testing.T) {
 		migrationID := uuid.New()
 		withOperation(t, plan(t, migrationID, cp.STEP_ASSESS_MIGRATION))
@@ -443,11 +460,11 @@ func TestStepClaiming(t *testing.T) {
 
 	t.Run("a step with no done entry closes succeeded", func(t *testing.T) {
 		migrationID := uuid.New()
-		withOperation(t, plan(t, migrationID, cp.STEP_FINALIZE_SCHEMA))
+		withOperation(t, plan(t, migrationID, cp.STEP_END_MIGRATION))
 		controlPlane := newControlPlane(t)
-		require.NoError(t, controlPlane.claimStep(migrationID, cp.STEP_FINALIZE_SCHEMA, neverLost(t)))
+		require.NoError(t, controlPlane.claimStep(migrationID, cp.STEP_END_MIGRATION, neverLost(t)))
 		require.NoError(t, controlPlane.CloseStep(nil))
-		assert.Equal(t, "succeeded", attempts(t, migrationID, cp.STEP_FINALIZE_SCHEMA)[0].status)
+		assert.Equal(t, "succeeded", attempts(t, migrationID, cp.STEP_END_MIGRATION)[0].status)
 	})
 
 	t.Run("a stale attempt makes the claim fail and is left unchanged", func(t *testing.T) {
