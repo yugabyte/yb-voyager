@@ -20,11 +20,11 @@ import controlPlane "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 // The step each migration event type reports; a failed write of the held step's own
 // done event makes its close failed.
 var stepForEventType = map[string]string{
-	"ASSESS MIGRATION":                      controlPlane.STEP_ASSESS_MIGRATION,
-	"EXPORT SCHEMA":                         controlPlane.STEP_EXPORT_SCHEMA,
-	"ANALYZE SCHEMA":                        controlPlane.STEP_ANALYZE_SCHEMA,
-	"EXPORT DATA":                           controlPlane.STEP_EXPORT_DATA_FROM_SOURCE,
-	controlPlane.EVENT_TYPE_IMPORT_SCHEMA:   controlPlane.STEP_IMPORT_SCHEMA,
-	"IMPORT DATA":                           controlPlane.STEP_IMPORT_DATA_TO_TARGET,
-	controlPlane.EVENT_TYPE_FINALIZE_SCHEMA: controlPlane.STEP_FINALIZE_SCHEMA,
+	"ASSESS MIGRATION": controlPlane.STEP_ASSESS_MIGRATION,
+	"EXPORT SCHEMA":    controlPlane.STEP_EXPORT_SCHEMA,
+	"ANALYZE SCHEMA":   controlPlane.STEP_ANALYZE_SCHEMA,
+	"EXPORT DATA":      controlPlane.STEP_EXPORT_DATA_FROM_SOURCE,
+	"IMPORT SCHEMA":    controlPlane.STEP_IMPORT_SCHEMA,
+	"IMPORT DATA":      controlPlane.STEP_IMPORT_DATA_TO_TARGET,
+	"FINALIZE SCHEMA":  controlPlane.STEP_FINALIZE_SCHEMA,
 }
