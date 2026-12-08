@@ -504,6 +504,24 @@ func (pg *PostgresContainer) EnableTLS(ctx context.Context, certPEM []byte, keyP
 	return pg.waitForServedCertificate(ctx, wantCert)
 }
 
+// InstallPgvector installs the pgvector package so CREATE EXTENSION vector works. The official
+// postgres image does not ship it, but has the apt.postgresql.org repository and sets PG_MAJOR.
+func (pg *PostgresContainer) InstallPgvector(ctx context.Context) error {
+	if pg == nil || pg.container == nil {
+		return fmt.Errorf("postgres container is not started")
+	}
+	installCmd := `apt-get update -qq && apt-get install -y -qq "postgresql-${PG_MAJOR}-pgvector"`
+	exitCode, output, err := pg.container.Exec(ctx, []string{"sh", "-c", installCmd}, tcexec.Multiplexed())
+	if err != nil {
+		return fmt.Errorf("install pgvector in postgres container: %w", err)
+	}
+	if exitCode != 0 {
+		out, _ := io.ReadAll(output)
+		return fmt.Errorf("install pgvector in postgres container: exit code %d: %s", exitCode, out)
+	}
+	return nil
+}
+
 // DisableTLS reverts EnableTLS, returning the server to the image's default (ssl=off).
 func (pg *PostgresContainer) DisableTLS(ctx context.Context) error {
 	if pg == nil || pg.container == nil {
