@@ -48,7 +48,7 @@ func (r *schemaEventRecorder) FinalizeSchemaCompleted(e *cp.FinalizeSchemaComple
 	r.events = append(r.events, "FinalizeSchemaCompleted "+e.EventType)
 }
 
-func TestImportSchemaControlPlaneEvents(t *testing.T) {
+func TestImportOrFinalizeSchemaControlPlaneEvents(t *testing.T) {
 	savedControlPlane, savedPostSnapshotImport := controlPlane, flagPostSnapshotImport
 	t.Cleanup(func() {
 		controlPlane, flagPostSnapshotImport = savedControlPlane, savedPostSnapshotImport
@@ -67,8 +67,8 @@ func TestImportSchemaControlPlaneEvents(t *testing.T) {
 			controlPlane = recorder
 			flagPostSnapshotImport = tc.postSnapshotImport
 
-			sendImportSchemaStartedEvent()
-			sendImportSchemaCompletedEvent()
+			sendImportOrFinalizeSchemaStartedEvent()
+			sendImportOrFinalizeSchemaCompletedEvent()
 
 			assert.Equal(t, tc.want, recorder.events)
 		})
