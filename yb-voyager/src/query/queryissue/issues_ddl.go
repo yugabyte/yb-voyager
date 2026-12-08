@@ -115,6 +115,66 @@ func NewUnsupportedSpgistIndexMethodIssue(objectType string, objectName string, 
 	return newQueryIssue(issue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
 }
 
+const pgvectorDocsLink = "https://docs.yugabyte.com/preview/additional-features/pg-extensions/extension-pgvector/"
+
+var unsupportedIvfflatIndexMethodIssue = issue.Issue{
+	Type:        UNSUPPORTED_IVFFLAT_INDEX_METHOD,
+	Name:        UNSUPPORTED_IVFFLAT_INDEX_METHOD_ISSUE_NAME,
+	Impact:      constants.IMPACT_LEVEL_1,
+	Description: UNSUPPORTED_INDEX_METHOD_DESCRIPTION,
+	Suggestion:  VECTOR_INDEX_ISSUE_SUGGESTION,
+	DocsLink:    pgvectorDocsLink,
+}
+
+func NewUnsupportedIvfflatIndexMethodIssue(objectType string, objectName string, sqlStatement string) QueryIssue {
+	issue := unsupportedIvfflatIndexMethodIssue
+	issue.Description = fmt.Sprintf(issue.Description, "IVFFLAT")
+	return newQueryIssue(issue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
+}
+
+var hnswIndexUnsupportedOperatorClassIssue = issue.Issue{
+	Type:        HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS,
+	Name:        HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS_ISSUE_NAME,
+	Impact:      constants.IMPACT_LEVEL_1,
+	Description: HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS_ISSUE_DESCRIPTION,
+	Suggestion:  VECTOR_INDEX_ISSUE_SUGGESTION,
+	DocsLink:    pgvectorDocsLink,
+}
+
+func NewHnswIndexUnsupportedOperatorClassIssue(objectType string, objectName string, sqlStatement string, operatorClass string) QueryIssue {
+	issue := hnswIndexUnsupportedOperatorClassIssue
+	issue.Description = fmt.Sprintf(issue.Description, operatorClass)
+	return newQueryIssue(issue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
+}
+
+var hnswIndexOptionOutOfRangeIssue = issue.Issue{
+	Type:        HNSW_INDEX_OPTION_OUT_OF_RANGE,
+	Name:        HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_NAME,
+	Impact:      constants.IMPACT_LEVEL_1,
+	Description: HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_DESCRIPTION,
+	DocsLink:    pgvectorDocsLink,
+}
+
+func NewHnswIndexOptionOutOfRangeIssue(objectType string, objectName string, sqlStatement string, outOfRangeOptions []string) QueryIssue {
+	issue := hnswIndexOptionOutOfRangeIssue
+	issue.Description = fmt.Sprintf(issue.Description, strings.Join(outOfRangeOptions, ", "))
+	issue.Suggestion = hnswOptionRangesSuggestion()
+	return newQueryIssue(issue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
+}
+
+var partialVectorIndexIssue = issue.Issue{
+	Type:        PARTIAL_VECTOR_INDEX,
+	Name:        PARTIAL_VECTOR_INDEX_ISSUE_NAME,
+	Impact:      constants.IMPACT_LEVEL_1,
+	Description: PARTIAL_VECTOR_INDEX_ISSUE_DESCRIPTION,
+	Suggestion:  PARTIAL_VECTOR_INDEX_ISSUE_SUGGESTION,
+	DocsLink:    pgvectorDocsLink,
+}
+
+func NewPartialVectorIndexIssue(objectType string, objectName string, sqlStatement string) QueryIssue {
+	return newQueryIssue(partialVectorIndexIssue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
+}
+
 var storageParameterIssue = issue.Issue{
 	Type:        STORAGE_PARAMETERS,
 	Name:        "Storage Parameters",
@@ -1951,10 +2011,30 @@ var extensionsIssue = issue.Issue{
 	Description: UNSUPPORTED_EXTENSION_ISSUE_DESCRIPTION,
 	GH:          "https://github.com/yugabyte/yb-voyager/issues/1538",
 	DocsLink:    "https://docs.yugabyte.com/preview/explore/ysql-language-features/pg-extensions/",
-	// TODO: main version specific list of unsupported extension; based on that we can figure out MinimumVersionsFixedIn dynamically for each extension
 }
 
 func NewExtensionsIssue(objectType string, objectName string, sqlStatement string) QueryIssue {
 	issue := extensionsIssue
 	return newQueryIssue(issue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
+}
+
+var vectorExtensionIssue = issue.Issue{
+	Type:        UNSUPPORTED_EXTENSION,
+	Name:        UNSUPPORTED_EXTENSION_ISSUE_NAME,
+	Impact:      constants.IMPACT_LEVEL_3,
+	Description: UNSUPPORTED_EXTENSION_ISSUE_DESCRIPTION,
+	GH:          "https://github.com/yugabyte/yb-voyager/issues/1538",
+	DocsLink:    "https://docs.yugabyte.com/preview/explore/ysql-language-features/pg-extensions/",
+	MinimumVersionsFixedIn: map[string]*ybversion.YBVersion{
+		ybversion.SERIES_2026_1: ybversion.V2026_1_1_0,
+	},
+}
+
+func NewVectorExtensionIssue(objectType string, objectName string, sqlStatement string) QueryIssue {
+	issue := vectorExtensionIssue
+	return newQueryIssue(issue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
+}
+
+func IsVectorExtensionSupported(targetDBVersion *ybversion.YBVersion) (bool, error) {
+	return vectorExtensionIssue.IsFixedIn(targetDBVersion)
 }

@@ -162,8 +162,10 @@ const (
 	ROLLBACK_TO_SAVEPOINT_KIND         = pg_query.TransactionStmtKind_TRANS_STMT_ROLLBACK_TO
 	RELEASE_SAVEPOINT_KIND             = pg_query.TransactionStmtKind_TRANS_STMT_RELEASE
 
-	GIN_ACCESS_METHOD   = "gin"
-	BTREE_ACCESS_METHOD = "btree"
+	GIN_ACCESS_METHOD     = "gin"
+	BTREE_ACCESS_METHOD   = "btree"
+	HNSW_ACCESS_METHOD    = "hnsw"
+	IVFFLAT_ACCESS_METHOD = "ivfflat"
 )
 
 var RangeShardingClauses = []pg_query.SortByDir{

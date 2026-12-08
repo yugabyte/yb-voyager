@@ -19,6 +19,7 @@ package queryissue
 import (
 	"fmt"
 	"slices"
+	"strconv"
 
 	goerrors "github.com/go-errors/errors"
 
@@ -844,10 +845,19 @@ func (d *IndexIssueDetector) DetectIssues(obj queryparser.DDLObject) ([]QueryIss
 			"", // query string
 		))
 
+	case queryparser.IVFFLAT_ACCESS_METHOD:
+		issues = append(issues, NewUnsupportedIvfflatIndexMethodIssue(
+			obj.GetObjectType(),
+			index.GetObjectName(),
+			"", // query string
+		))
+
+	case queryparser.HNSW_ACCESS_METHOD:
+		issues = append(issues, detectHnswIndexIssues(obj, index)...)
 	}
 
-	// Check for storage parameters
-	if index.NumStorageOptions > 0 {
+	// YugabyteDB keeps hnsw's options, and the vector index issues cover the ones it rejects
+	if len(index.StorageOptions) > 0 && !slices.Contains(vectorIndexAccessMethods, index.AccessMethod) {
 		issues = append(issues, NewStorageParameterIssue(
 			obj.GetObjectType(),
 			index.GetObjectName(),
@@ -970,6 +980,38 @@ func (d *IndexIssueDetector) DetectIssues(obj queryparser.DDLObject) ([]QueryIss
 		}
 	}
 	return issues, nil
+}
+
+func detectHnswIndexIssues(obj queryparser.DDLObject, index *queryparser.Index) []QueryIssue {
+	var issues []QueryIssue
+	for _, param := range index.Params {
+		if param.OpclassName != "" && !slices.Contains(supportedHnswOperatorClasses, param.OpclassName) {
+			issues = append(issues, NewHnswIndexUnsupportedOperatorClassIssue(obj.GetObjectType(), index.GetObjectName(), "", param.OpclassName))
+			break
+		}
+	}
+
+	var outOfRangeOptions []string
+	for _, optionRange := range hnswOptionRanges {
+		value, ok := index.StorageOptions[optionRange.option]
+		if !ok {
+			continue
+		}
+		// a value that is not an integer would have failed on the source already
+		intValue, err := strconv.Atoi(value)
+		if err != nil || (intValue >= optionRange.min && intValue <= optionRange.max) {
+			continue
+		}
+		outOfRangeOptions = append(outOfRangeOptions, fmt.Sprintf("%s = %d (allowed %d to %d)", optionRange.option, intValue, optionRange.min, optionRange.max))
+	}
+	if len(outOfRangeOptions) > 0 {
+		issues = append(issues, NewHnswIndexOptionOutOfRangeIssue(obj.GetObjectType(), index.GetObjectName(), "", outOfRangeOptions))
+	}
+
+	if index.IsPartial {
+		issues = append(issues, NewPartialVectorIndexIssue(obj.GetObjectType(), index.GetObjectName(), ""))
+	}
+	return issues
 }
 
 func (i *IndexIssueDetector) reportVariousIndexPerfOptimizationsOnFirstColumnOfIndex(index *queryparser.Index) ([]QueryIssue, error) {
@@ -1479,11 +1521,17 @@ func (e *ExtensionIssueDetector) DetectIssues(obj queryparser.DDLObject) ([]Quer
 
 	issues := make([]QueryIssue, 0)
 	if !slices.Contains(SupportedExtensionsOnYB, extension.GetObjectName()) {
-		issues = append(issues, NewExtensionsIssue(
-			obj.GetObjectType(),
-			extension.GetObjectName(),
-			"",
-		))
+		if extension.GetObjectName() == "vector" {
+			issues = append(issues, NewVectorExtensionIssue(obj.GetObjectType(),
+				extension.GetObjectName(),
+				""))
+		} else {
+			issues = append(issues, NewExtensionsIssue(
+				obj.GetObjectType(),
+				extension.GetObjectName(),
+				"",
+			))
+		}
 	}
 
 	return issues, nil

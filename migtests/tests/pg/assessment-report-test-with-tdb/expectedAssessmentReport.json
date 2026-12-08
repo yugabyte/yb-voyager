@@ -831,7 +831,9 @@
             "ObjectName": "vector",
             "SqlStatement": "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;",
             "DocsLink": "https://docs.yugabyte.com/preview/explore/ysql-language-features/pg-extensions/",
-            "MinimumVersionsFixedIn": null
+            "MinimumVersionsFixedIn": {
+                "2026.1": "2026.1.1.0"
+            }
         },
         {
             "Category": "unsupported_features",

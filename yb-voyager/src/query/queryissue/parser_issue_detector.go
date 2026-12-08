@@ -466,8 +466,15 @@ func (p *ParserIssueDetector) getAllIssues(query string) ([]QueryIssue, error) {
 }
 
 func (p *ParserIssueDetector) getIssuesNotFixedInTargetDbVersion(issues []QueryIssue, targetDbVersion *ybversion.YBVersion) ([]QueryIssue, error) {
+	vectorSupported, err := IsVectorExtensionSupported(targetDbVersion)
+	if err != nil {
+		return nil, fmt.Errorf("checking vector extension support in target version %s: %w", targetDbVersion, err)
+	}
 	var filteredIssues []QueryIssue
 	for _, i := range issues {
+		if !vectorSupported && slices.Contains(vectorIndexIssueTypes, i.Type) {
+			continue
+		}
 		// Drop an issue only when the feature is GA (fully supported, enabled by default)
 		// in the target version. Issues that are only Tech Preview / Early Access in the
 		// target are retained so they can be reported with their maturity annotation.
@@ -1651,5 +1658,10 @@ func (p *ParserIssueDetector) processTableConstraintsAsIndexes(table *queryparse
 func (p *ParserIssueDetector) IsSavepointUsed() bool {
 	return p.isSavepointUsed
 }
-
-// ======= Functions not use parser right now
+func hnswOptionRangesSuggestion() string {
+	ranges := make([]string, 0, len(hnswOptionRanges))
+	for _, optionRange := range hnswOptionRanges {
+		ranges = append(ranges, fmt.Sprintf("%s between %d and %d", optionRange.option, optionRange.min, optionRange.max))
+	}
+	return fmt.Sprintf(HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_SUGGESTION, strings.Join(ranges, " and "))
+}
