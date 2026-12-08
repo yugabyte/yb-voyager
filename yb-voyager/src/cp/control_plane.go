@@ -51,12 +51,12 @@ const (
 
 // Migration phase mappings
 var MIGRATION_PHASE_MAP = map[string]int{
-	"ASSESS MIGRATION":       1,
-	"EXPORT SCHEMA":          2,
-	"ANALYZE SCHEMA":         3,
-	"EXPORT DATA":            4,
-	EVENT_TYPE_IMPORT_SCHEMA: 5,
-	"IMPORT DATA":            6,
+	"ASSESS MIGRATION": 1,
+	"EXPORT SCHEMA":    2,
+	"ANALYZE SCHEMA":   3,
+	"EXPORT DATA":      4,
+	"IMPORT SCHEMA":    5,
+	"IMPORT DATA":      6,
 }
 
 // IsExportPhase checks if the event type is an export phase (phases 1-4)
