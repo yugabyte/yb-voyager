@@ -419,13 +419,13 @@ type migrationPhase struct {
 
 // Keyed by the event type of controlPlane.BaseEvent.
 var migrationPhases = map[string]migrationPhase{
-	"ASSESS MIGRATION":                      {"assessment.started", "assessment.completed", "assessment", payloadVersionFromDocument},
-	"EXPORT SCHEMA":                         {"schema.export_started", "schema.exported", "", nil},
-	"ANALYZE SCHEMA":                        {"schema.analysis_started", "schema.analyzed", "schema_analysis", schemaAnalysisPayloadVersion},
-	"EXPORT DATA":                           {"data.export_started", "data.exported", "", nil},
-	controlPlane.EVENT_TYPE_IMPORT_SCHEMA:   {"schema.import_started", "schema.imported", "", nil},
-	"IMPORT DATA":                           {"data.import_started", "data.imported", "", nil},
-	controlPlane.EVENT_TYPE_FINALIZE_SCHEMA: {"schema.finalize_started", "schema.finalized", "", nil},
+	"ASSESS MIGRATION": {"assessment.started", "assessment.completed", "assessment", payloadVersionFromDocument},
+	"EXPORT SCHEMA":    {"schema.export_started", "schema.exported", "", nil},
+	"ANALYZE SCHEMA":   {"schema.analysis_started", "schema.analyzed", "schema_analysis", schemaAnalysisPayloadVersion},
+	"EXPORT DATA":      {"data.export_started", "data.exported", "", nil},
+	"IMPORT SCHEMA":    {"schema.import_started", "schema.imported", "", nil},
+	"IMPORT DATA":      {"data.import_started", "data.imported", "", nil},
+	"FINALIZE SCHEMA":  {"schema.finalize_started", "schema.finalized", "", nil},
 }
 
 func payloadVersionFromDocument(payload string) (string, error) {
