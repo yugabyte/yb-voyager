@@ -224,6 +224,7 @@ const (
 	CLUSTER_ON_FEATURE                                        = "Clustering table on index"
 	STORAGE_PARAMETERS_FEATURE                                = "Storage parameters in DDLs"
 	EXTENSION_FEATURE                                         = "Extensions"
+	VECTOR_EXTENSION_FEATURE                                  = "Vector extension"
 	EXCLUSION_CONSTRAINT_FEATURE                              = "Exclusion constraints"
 	DEFERRABLE_CONSTRAINT_FEATURE                             = "Deferrable constraints"
 	VIEW_CHECK_FEATURE                                        = "View with check option"

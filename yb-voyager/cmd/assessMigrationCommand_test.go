@@ -700,7 +700,8 @@ func Test_AssessMigration_VectorIndexes(t *testing.T) {
 		Description string
 	}
 	toReported := func(issue queryissue.QueryIssue) reportedIssue {
-		return reportedIssue{Type: issue.Type, ObjectName: issue.ObjectName, Description: utils.JoinSentences(issue.Description, issue.Suggestion)}
+		description := lo.Ternary(issue.Suggestion == "", issue.Description, utils.JoinSentences(issue.Description, issue.Suggestion))
+		return reportedIssue{Type: issue.Type, ObjectName: issue.ObjectName, Description: description}
 	}
 	vectorExtensionIssue := toReported(queryissue.NewVectorExtensionIssue("EXTENSION", queryissue.VECTOR_EXTENSION, ""))
 	vectorIndexIssues := []reportedIssue{
