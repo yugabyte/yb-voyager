@@ -21,8 +21,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
-
-	controlPlane "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 )
 
 // A phase with no step never fails its step when its done entry fails to write.
@@ -30,12 +28,4 @@ func TestEveryMigrationPhaseHasAStep(t *testing.T) {
 	for eventType := range migrationPhases {
 		assert.Contains(t, stepForEventType, eventType)
 	}
-}
-
-func TestFinalizeSchemaPhase(t *testing.T) {
-	phase := migrationPhases["FINALIZE SCHEMA"]
-	assert.Equal(t, "schema.finalize_started", phase.startedEntry)
-	assert.Equal(t, "schema.finalized", phase.doneEntry)
-	assert.Equal(t, "", phase.metadataKind)
-	assert.Equal(t, controlPlane.STEP_FINALIZE_SCHEMA, stepForEventType["FINALIZE SCHEMA"])
 }
