@@ -631,24 +631,24 @@ func isAlreadyExists(errString string) bool {
 func sendImportSchemaStartedEvent() {
 	if flagPostSnapshotImport {
 		event := cp.FinalizeSchemaStartedEvent{}
-		initBaseTargetEvent(&event.BaseEvent, "FINALIZE SCHEMA")
+		initBaseTargetEvent(&event.BaseEvent, cp.EVENT_TYPE_FINALIZE_SCHEMA)
 		controlPlane.FinalizeSchemaStarted(&event)
 		return
 	}
 	event := cp.ImportSchemaStartedEvent{}
-	initBaseTargetEvent(&event.BaseEvent, "IMPORT SCHEMA")
+	initBaseTargetEvent(&event.BaseEvent, cp.EVENT_TYPE_IMPORT_SCHEMA)
 	controlPlane.ImportSchemaStarted(&event)
 }
 
 func sendImportSchemaCompletedEvent() {
 	if flagPostSnapshotImport {
 		event := cp.FinalizeSchemaCompletedEvent{}
-		initBaseTargetEvent(&event.BaseEvent, "FINALIZE SCHEMA")
+		initBaseTargetEvent(&event.BaseEvent, cp.EVENT_TYPE_FINALIZE_SCHEMA)
 		controlPlane.FinalizeSchemaCompleted(&event)
 		return
 	}
 	event := cp.ImportSchemaCompletedEvent{}
-	initBaseTargetEvent(&event.BaseEvent, "IMPORT SCHEMA")
+	initBaseTargetEvent(&event.BaseEvent, cp.EVENT_TYPE_IMPORT_SCHEMA)
 	controlPlane.ImportSchemaCompleted(&event)
 }
 
