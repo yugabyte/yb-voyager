@@ -14,7 +14,7 @@ Run the round in its own empty folder, not inside the repo checkout. Copy `setti
 
 Ask for any of these that the user did not give, before doing anything else. When the prompt says the round is unattended, it gives every input: do not ask, and never wait for an answer.
 
-- **Charter**: one line, what to explore. Three kinds:
+- **Charter**: one line, what to explore. If the user pastes a problem statement instead (a bug report, a customer symptom, a Slack thread, the PRs of a release), write the one-line charter from it, keep the statement in the report header, and start from what it describes. Three kinds:
   - *feature round*: a new feature or fix in a release. Ask for the PR numbers. Read each PR's diff and tests first (`gh pr view`, `gh pr diff`), list what its tests do not cover, and start there: every new flag, guardrail and error message, in every flow the change touches.
   - *area round*: a data or schema area, for example datatypes, identifiers, partitions, sequences.
   - *fault round*: a failure during migration, for example a target or source outage, a killed voyager process, a full disk.
@@ -135,3 +135,11 @@ For each group:
 Not filed, listed in the report instead: `DUPLICATE`, `RELATED` and `KNOWN` hits; timing-dependent bugs below the repro bar (`not filed, below the repro bar, N/M`); anything that needs a developer's ruling on intended behaviour; anything that exposes credentials or secrets. If Jira did not work in preflight, the user files the `ticket-<N>.md` drafts by hand.
 
 The ticket and its attachment never contain IP addresses, hostnames, instance ids, local paths, people's names, or customer names and schemas.
+
+## Team summary
+
+Last, write `slack-summary.md` for the user to check and post in the team channel. Do not post it.
+
+- Main message, three lines: `🔍 <Weekly|Release <version>> Exploratory Round — <date>`, `Charter: <one line>`, `Result: <N> new issues filed (<keys>), <M> known issues still reproduce. Details in thread 🧵`. With no new findings: `Result: no new issues. Details in thread 🧵`.
+- Thread reply: one line per finding with its ticket key or why it was not filed, one line on what was covered, one on what was not tried, and the report link if the prompt gives one.
+- Same rules as the tickets: no IPs, hostnames, paths, people's or customer names.
