@@ -20,8 +20,6 @@ import (
 	"fmt"
 
 	mapset "github.com/deckarep/golang-set/v2"
-
-	"github.com/yugabyte/yb-voyager/yb-voyager/src/ybversion"
 )
 
 // Refer: https://www.postgresql.org/docs/current/functions-admin.html#FUNCTIONS-ADVISORY-LOCKS
@@ -208,13 +206,6 @@ var SupportedExtensionsOnYB = []string{
 	"pg_stat_statements", "pg_trgm", "pg_visibility", "pgaudit", "pgcrypto", "pgrowlocks", "pgstattuple", "plpgsql",
 	"postgres_fdw", "refint", "seg", "sslinfo", "tablefunc", "tcn", "timetravel", "tsm_system_rows",
 	"tsm_system_time", "unaccent", "uuid-ossp", "yb_pg_metrics", "yb_test_extension",
-}
-
-// extensions missing from SupportedExtensionsOnYB that YugabyteDB supports from these versions on
-var extensionMinimumVersionsFixedIn = map[string]map[string]*ybversion.YBVersion{
-	VECTOR_EXTENSION: {
-		ybversion.SERIES_2026_1: ybversion.V2026_1_1_0,
-	},
 }
 
 func AppendObjectNameToIssueName(issueName string, objectName string) string {

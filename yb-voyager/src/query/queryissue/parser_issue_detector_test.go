@@ -3630,8 +3630,8 @@ func TestVectorExtensionSupportByTargetVersion(t *testing.T) {
 		targetVersion  *ybversion.YBVersion
 		expectedIssues []QueryIssue
 	}{
-		{"vector before 2026.1.1.0", createVector, ybversion.V2026_1_0_0, []QueryIssue{NewExtensionsIssue("EXTENSION", "vector", createVector)}},
-		{"vector in an older series", createVector, ybversion.V2025_2_0_0, []QueryIssue{NewExtensionsIssue("EXTENSION", "vector", createVector)}},
+		{"vector before 2026.1.1.0", createVector, ybversion.V2026_1_0_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
+		{"vector in an older series", createVector, ybversion.V2025_2_0_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
 		{"vector from 2026.1.1.0", createVector, ybversion.V2026_1_1_0, nil},
 		{"other extensions stay unsupported", createPostgis, ybversion.V2026_1_1_0, []QueryIssue{NewExtensionsIssue("EXTENSION", "postgis", createPostgis)}},
 	}
