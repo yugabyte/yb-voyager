@@ -8,11 +8,11 @@ disable-model-invocation: true
 
 The finding and novelty rules below are adapted from the YugabyteDB QA team's exploratory testing rules, with Voyager-specific changes.
 
-Run the round in its own empty folder, not inside the repo checkout. Copy `settings-deny.json` from this skill's folder to `.claude/settings.json` there before starting: it blocks filing commands in every permission mode. Start the session with `claude`; when it asks, trust the folder and allow reads outside it (the round reads this skill and the voyager source). For a long run, start the session inside `tmux` so it survives a closed laptop, and resume with `claude --continue` if it stops.
+Run the round in its own empty folder, not inside the repo checkout. Copy `settings-deny.json` from this skill's folder to `.claude/settings.json` there before starting: it blocks GitHub writes and pushes in every permission mode. The only thing the round files is its Jira tickets at the end (see "File the tickets"). Start the session with `claude`; when it asks, trust the folder and allow reads outside it (the round reads this skill and the voyager source). For a long run, start the session inside `tmux` so it survives a closed laptop, and resume with `claude --continue` if it stops.
 
 ## Inputs
 
-Ask for any of these that the user did not give, before doing anything else:
+Ask for any of these that the user did not give, before doing anything else. When the prompt says the round is unattended, it gives every input: do not ask, and never wait for an answer.
 
 - **Charter**: one line, what to explore. Three kinds:
   - *feature round*: a new feature or fix in a release. Ask for the PR numbers. Read each PR's diff and tests first (`gh pr view`, `gh pr diff`), list what its tests do not cover, and start there: every new flag, guardrail and error message, in every flow the change touches.
@@ -23,6 +23,7 @@ Ask for any of these that the user did not give, before doing anything else:
   - `migtests/tests/resumption/pg/` and `import-file/`, with `migtests/scripts/resumption.py`, cover offline and import-file restarts.
 
   Use them two ways: as the list of what is already tested, so the round explores next to it and not on top of it, and as the harness to run a scenario with your own tables and data.
+- **Weekly charters**: `charters.md` in this skill's folder is the rotation the scheduled weekly round uses. Offer it when the user has no charter in mind.
 - **Time box**: default 3 hours. Write the start time in `cases.md` first.
 - **Out of scope**, and **earlier rounds**: ask whether there are earlier round reports for this area. If the user gives them, read their case tables and "Not tried" lists, skip cases already tried with the same angle, and start from the open leads. If the user asks for a blind run, read none of them.
 - **Where to test**: the user's own test machine, either a remote host reached over ssh (ask for the ssh command) or this machine. It must have the source database, a YugabyteDB target and the voyager build under test. If it is this machine, ask the user to confirm nothing else runs on it (release testing, other migrations, shared YugabyteDB); if they cannot confirm, stop and ask for a dedicated host. Run one round per host at a time: two rounds on one host share ports, databases and replication slots.
@@ -37,12 +38,13 @@ Before the first test, check and record in `cases.md`:
 1. The host is reachable, the source and target databases answer, and the confirmed voyager, source and YugabyteDB versions.
 2. Nothing else is running there: no `yb-voyager` process (`pgrep -x yb-voyager`) and no active replication slot. If there is one, stop and ask the user. Publications and databases left by finished rounds are harmless: leave them alone and carry on.
 3. Free disk space for export dirs.
-4. Read `known-issues.md` in this skill's folder: issues and limitations earlier rounds already hit. Do not spend the round re-finding them.
+4. Read `known-issues.md` in this skill's folder, from an up-to-date checkout of `main`. It is the team's shared list of what earlier rounds by anyone already found, filed or not. Do not spend the round re-finding them. Then check the list against GitHub and Jira without rerunning any repro: `gh issue view <N> --json state,stateReason` for each row with a number, and one issue search for each `not filed` row in case someone filed it since. For each row with a Jira key (`DB-NNNNN`), read its status in Jira. Then read every ticket in Jira project DB with the label `voyager-explore`: these are earlier rounds' filings, including ones not yet added to `known-issues.md`. Treat them as known too. A closed issue is not proof of a fix: issues here are also closed as documented limitations. For a row whose issue is closed or resolved and not yet marked in the list, run its repro once on the build under test and record `fixed, re-verified` or `closed, still reproduces`, so no later round has to check it again.
 5. This folder's `.claude/settings.json` has the deny rules. If it does not, tell the user and wait for their go-ahead.
+6. Jira works with the user's own credentials, through whatever Jira CLI or connector they have: run one read-only search. If it does not, tell the user; the round still runs, and the user files the ticket drafts by hand.
 
 ## Hard rules
 
-1. **Never file anything.** No `gh issue create`, no comments on issues or PRs, no Jira, no Slack. Write each candidate bug up as a draft in `report.md` and tell the user. A person checks the evidence and files.
+1. **File Jira tickets, nothing else.** The NEW findings that pass "Before you call it new" are grouped into tickets at the end, as "File the tickets" says. No GitHub issues, no comments on existing issues or PRs, no changes to other tickets, no Slack.
 2. **Test only where the user said.** When testing runs on a remote host, every database and voyager command goes through that ssh command; do not run psql, ysqlsh, yugabyted, yb-voyager or pg_ctl locally. Read the voyager source, read only.
 3. **Your own objects only.** Work in one directory you create on the host, and create databases with a prefix for this round (`r<N>_*`). Do not open, stop or drop databases, YugabyteDB nodes, export dirs or replication slots you did not create.
 4. **Do not change the test machine's setup.** Create and delete only your own files and databases. Do not change file or folder permissions, system settings, installed software, or database server settings (for example `postgresql.conf` or YugabyteDB flags). If a test truly needs such a change, ask the user first, and list it in the report with the command that undoes it.
@@ -90,6 +92,7 @@ A candidate is NEW only when every step passed:
    - `gh search issues --repo yugabyte/yb-voyager` with the verbatim error text, the function or file names from the log, the feature words plus the symptom, and the data type or SQL shape;
    - `yugabyte/yugabyte-db` too when the symptom could come from the target database;
    - `migtests/` and Go tests in the repo, to see whether the case is covered and should already fail;
+   - Jira project DB (`project = DB AND text ~ "<words>"`), which also holds Voyager tickets that never reached GitHub. A ticket can group several bugs, so read its description, not only its title;
    - Debezium's issue tracker too when the wrong value is already in the queue event, with the Debezium version voyager bundles.
 4. **Read** the closest 3 to 5 hits in full (`gh issue view <n> --comments`). An issue closed as fixed before the build under test that matches is a regression: still NEW, written up as "regression of #N".
 5. **Versions**: record for each finding whether it is a regression and whether it is already fixed.
@@ -98,40 +101,37 @@ A candidate is NEW only when every step passed:
 6. **Verdict**: same symptom and trigger as an issue is `DUPLICATE #N`. Same component and a similar trigger with an unclear root cause is `RELATED #N`. A documented limitation is `KNOWN #N` or `NOT A BUG`. When torn between NEW and RELATED, pick RELATED and say what differs.
 7. Group variants with one root cause into one finding.
 
-A finding that exposes credentials or other secrets (for example a password printed in a log or a report) does not get a public issue draft. Describe it to the user only.
+A finding that exposes credentials or other secrets (for example a password printed in a log or a report) is not filed. Describe it to the user only.
 
 ## Report
 
 Write `report.md` in the working directory:
 
-- Header: charter, flows, sources covered, confirmed build versions, start and end time, time used, number of cases and of NEW findings.
+- Header: charter, flows, sources covered, confirmed build versions, the model and effort level the round ran on, start and end time, time used, number of cases and of NEW findings.
 - Summary table: one row per finding with kind (`data loss`, `silent corruption`, `blocks migration`, `wrong report or message`, `usability`), the flows and phases it happens in, and the repro rate.
-- Each NEW finding: one-line title, flow and phase, minimal repro (SQL and commands), expected vs actual, repro rate N/M, versions checked (build under test, earlier release, `main`), where the evidence is, novelty queries with the closest hits and one line on why each differs, time found, an issue draft (format below), and a **regression test proposal**: the cheapest place a test would catch it (a Go unit test in the package, a migtest, or a live resumption scenario with its row-hash validation) and the data or step to add.
-- Known issues hit, with numbers. For each `RELATED` hit, say what differs: it is a candidate comment on that issue, and a person decides whether to post it. List anything that should be added to `known-issues.md`.
+- Each NEW finding: one-line title, flow and phase, minimal repro (SQL and commands), expected vs actual, repro rate N/M, versions checked (build under test, earlier release, `main`), where the evidence is, novelty queries with the closest hits and one line on why each differs, time found, and a **regression test proposal**: the cheapest place a test would catch it (a Go unit test in the package, a migtest, or a live resumption scenario with its row-hash validation) and the data or step to add.
+- Known issues hit, with numbers. For each `RELATED` hit, say what differs: it is a candidate comment on that issue, and a person decides whether to post it. Write the rows to add to `known-issues.md` into `known-issues-additions.md` next to the report: one row per NEW finding, with the ticket key and item number in the Issue column (`DB-NNNNN (item N)`), or `not filed` and the reason. Tell the user to add them to the repo with a PR. A finding that is only in a report gets found again by the next person.
+- Known list status: for each row of `known-issues.md`, one of `open`, `fixed, re-verified`, `closed, still reproduces` or `not filed`, from the preflight check.
 - Case table: every case with angle, oracle and outcome (`PASS`, `BUG`, `KNOWN #N`, `RELATED #N`, `NOT A BUG`, `BLOCKED`, `FLAKY`).
 - Not tried: the open leads for the next round.
 - Host state: what you left behind (databases, files) and any change you made to the host.
 - Skill problems: anything in this skill that was wrong, unclear or got in the way, so it gets fixed for the next round.
 
-### Issue draft format
+## File the tickets
 
-Title: `[Voyager] <symptom in under 120 characters>`. Labels: `area/voyager,kind/bug,priority/<low|medium|high>`.
+After the report, if the round has at least one NEW finding, group the findings and file one ticket per group, at most 5 per round; list any further groups in the report for a person to file:
 
-```
-### Description
+- One group is the findings a developer would fix in the same area of code: for example the live streaming value converters, the retry and error handling of import data, the Debezium export config, or assess-migration. Different areas are separate tickets, even when the same test found them.
+- Before filing a group, check the duplicate search once more for an open ticket on that same area. If one exists, do not file: list the findings in the report as `RELATED <key>` for a person to add.
 
-Voyager `<version>`, source <PostgreSQL N>, target YugabyteDB `<version>`.
-Flow: <offline | live snapshot | live streaming ...>.
+For each group:
 
-<1 to 3 sentence symptom>
+1. Read the fields of the newest Jira key in `known-issues.md` (project, issue type, component, labels) and use the same ones, plus the label `voyager-explore`, so the next round finds it.
+2. Title: `[Voyager] <area> issues in <flow>`, generic, for example `[Voyager] Datatype issues in live migration` or `[Voyager] import data error handling when the target is down`.
+3. Description, short: one line with the voyager, source and YugabyteDB versions, then a numbered one-line list of the group's findings. No repro SQL, no causes, no analysis in the description.
+4. Attach `ticket-details-<N>.md`: the same numbers, and for each finding the minimal repro, expected vs actual (verbatim), the repro rate, and the cause only if read in the source.
+5. Write the title and description to `ticket-<N>.md` next to the report, preview the payload if the tool can, then create the ticket, attach the file, and put the key in `report.md` and `known-issues-additions.md`.
 
-#### Steps to reproduce
-<minimal self-contained SQL and yb-voyager commands, hosts as <source>/<target>>
+Not filed, listed in the report instead: `DUPLICATE`, `RELATED` and `KNOWN` hits; timing-dependent bugs below the repro bar (`not filed, below the repro bar, N/M`); anything that needs a developer's ruling on intended behaviour; anything that exposes credentials or secrets. If Jira did not work in preflight, the user files the `ticket-<N>.md` drafts by hand.
 
-**Expected:** ...
-**Actual:** ... (verbatim error or output)
-
-<repro rate; observed and inferred kept apart>
-```
-
-The draft is public once filed, so it never contains IP addresses, hostnames, instance ids, local paths, internal tool or channel names, Jira keys, people's names, or customer names and schemas.
+The ticket and its attachment never contain IP addresses, hostnames, instance ids, local paths, people's names, or customer names and schemas.
