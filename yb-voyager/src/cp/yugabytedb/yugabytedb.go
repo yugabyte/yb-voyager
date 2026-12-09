@@ -539,7 +539,7 @@ var migrationPhases = map[string]migrationPhase{
 	"IMPORT SCHEMA":    {"schema.import_started", "schema.imported", "", nil},
 	"IMPORT DATA":      {"data.snapshot_import_started", "data.snapshot_imported", "", nil},
 	"FINALIZE SCHEMA":  {"schema.finalize_started", "schema.finalized", "", nil},
-	"ARCHIVE CHANGES":  {"data.changes_archive_started", "data.changes_archived", "", nil},
+	"ARCHIVE CHANGES":  {"archive_changes.started", "archive_changes.completed", "", nil},
 	"EXPORT CHANGES":   {"data.changes_export_started", "data.changes_exported", "", nil},
 	"IMPORT CHANGES":   {"data.changes_import_started", "data.changes_imported", "", nil},
 	"END MIGRATION":    {"migration.end_started", "migration.ended", "", nil},
