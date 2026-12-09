@@ -110,8 +110,7 @@ type ControlPlane interface {
 	UpdateCDCEventCounts([]*UpdateCDCEventCountsEvent)
 	WantsCDCEventCounts() bool
 
-	// Live source export only, once its replication slot and publication
-	// exist; only the yugabytedb control plane records it.
+	// Live source export only, once its replication slot and publication exist.
 	ReportCDCResources(*CDCResourcesEvent)
 
 	MigrationEnded(*MigrationEndedEvent)
