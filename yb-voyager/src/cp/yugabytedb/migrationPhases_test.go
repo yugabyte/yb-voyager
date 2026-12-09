@@ -39,8 +39,8 @@ func TestEveryMigrationPhaseHasAStep(t *testing.T) {
 
 func TestArchiveChangesPhase(t *testing.T) {
 	phase := migrationPhases["ARCHIVE CHANGES"]
-	assert.Equal(t, "data.changes_archive_started", phase.startedEntry)
-	assert.Equal(t, "data.changes_archived", phase.doneEntry)
+	assert.Equal(t, "archive_changes.started", phase.startedEntry)
+	assert.Equal(t, "archive_changes.completed", phase.doneEntry)
 	assert.Equal(t, "", phase.metadataKind)
 	assert.Equal(t, controlPlane.STEP_ARCHIVE_CHANGES, stepForEventType["ARCHIVE CHANGES"])
 }
