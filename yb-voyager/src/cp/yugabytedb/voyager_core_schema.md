@@ -69,7 +69,7 @@ Each command sets one entry when its phase starts and one when it completes:
 | export data | `data.snapshot_export_started` | `data.snapshot_exported` |
 | import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
-| archive changes | `data.changes_archive_started` | `data.changes_archived` |
+| archive changes | `archive_changes.started` | `archive_changes.completed` |
 | export data, live (source exporter) | `data.changes_export_started` | `data.changes_exported` |
 | import data, live (target importer) | `data.changes_import_started` | `data.changes_imported` |
 
