@@ -80,9 +80,8 @@ type ControlPlane interface {
 	UpdateExportedRowCount([]*UpdateExportedRowCountEvent)
 	SnapshotExportCompleted(*SnapshotExportCompletedEvent)
 
-	// Live export only; only the yugabytedb control plane records these. A
-	// pg_dump snapshot sends the SnapshotExport events instead of
-	// LiveSnapshotExportStarted, as offline.
+	// Live export only. A pg_dump snapshot sends the SnapshotExport events
+	// instead of LiveSnapshotExportStarted, as offline.
 	LiveSnapshotExportStarted(*LiveSnapshotExportStartedEvent)
 	ChangesExportStarted(*ChangesExportStartedEvent)
 
@@ -93,7 +92,6 @@ type ControlPlane interface {
 	FinalizeSchemaStarted(*FinalizeSchemaStartedEvent)
 	FinalizeSchemaCompleted(*FinalizeSchemaCompletedEvent)
 
-	// Only the yugabytedb control plane records these; the others ignore them.
 	ArchiveChangesStarted(*ArchiveChangesStartedEvent)
 	ArchiveChangesCompleted(*ArchiveChangesCompletedEvent)
 
