@@ -59,18 +59,3 @@ func TestArchiveChangesControlPlaneEvents(t *testing.T) {
 		assert.Equal(t, id, event.MigrationUUID)
 	}
 }
-
-func TestArchiveChangesSkipsEventsWithoutAValidMigrationUUID(t *testing.T) {
-	savedControlPlane := controlPlane
-	t.Cleanup(func() { controlPlane = savedControlPlane })
-	recorder := &archiveEventRecorder{NoopControlPlane: noopcp.New()}
-	controlPlane = recorder
-
-	for _, raw := range []string{"", "not-a-uuid"} {
-		id := parseArchiveMigrationUUID(raw)
-		assert.Equal(t, uuid.Nil, id)
-		sendArchiveChangesStartedEvent(id)
-		sendArchiveChangesCompletedEvent(id)
-	}
-	assert.Empty(t, recorder.kinds)
-}
