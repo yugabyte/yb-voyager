@@ -87,7 +87,6 @@ type ControlPlane interface {
 	FinalizeSchemaStarted(*FinalizeSchemaStartedEvent)
 	FinalizeSchemaCompleted(*FinalizeSchemaCompletedEvent)
 
-	// Only the yugabytedb control plane records these; the others ignore them.
 	ArchiveChangesStarted(*ArchiveChangesStartedEvent)
 	ArchiveChangesCompleted(*ArchiveChangesCompletedEvent)
 
