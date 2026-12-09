@@ -298,6 +298,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"EXPORT CHANGES", "", "data.changes_export_started", "data.changes_exported"},
 			{"IMPORT CHANGES", "", "data.changes_import_started", "data.changes_imported"},
 			{"END MIGRATION", "", "migration.end_started", "migration.ended"},
+			{"INITIATE CUTOVER", "", "cutover.initiate_started", "cutover.initiated"},
 		} {
 			phaseUUID := uuid.New()
 			require.NoError(t, controlPlane.sendMigrationEvent(MigrationEvent{

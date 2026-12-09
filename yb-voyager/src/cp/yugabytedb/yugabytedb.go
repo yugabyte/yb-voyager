@@ -293,6 +293,14 @@ func (cp *YugabyteDB) ArchiveChangesCompleted(archiveChangesEvent *controlPlane.
 	cp.createAndSendEvent(&archiveChangesEvent.BaseEvent, STATUS_COMPLETED, "")
 }
 
+func (cp *YugabyteDB) CutoverInitiateStarted(cutoverInitiateEvent *controlPlane.CutoverInitiateStartedEvent) {
+	cp.createAndSendEvent(&cutoverInitiateEvent.BaseEvent, STATUS_IN_PROGRESS, "")
+}
+
+func (cp *YugabyteDB) CutoverInitiated(cutoverInitiatedEvent *controlPlane.CutoverInitiatedEvent) {
+	cp.createAndSendEvent(&cutoverInitiatedEvent.BaseEvent, STATUS_COMPLETED, "")
+}
+
 func (cp *YugabyteDB) SnapshotImportStarted(snapshotImportEvent *controlPlane.SnapshotImportStartedEvent) {
 	// Writing the started entry would unset data.snapshot_imported on a resume
 	// after the snapshot finished.
@@ -535,6 +543,7 @@ var migrationPhases = map[string]migrationPhase{
 	"EXPORT CHANGES":   {"data.changes_export_started", "data.changes_exported", "", nil},
 	"IMPORT CHANGES":   {"data.changes_import_started", "data.changes_imported", "", nil},
 	"END MIGRATION":    {"migration.end_started", "migration.ended", "", nil},
+	"INITIATE CUTOVER": {"cutover.initiate_started", "cutover.initiated", "", nil},
 }
 
 func payloadVersionFromDocument(payload string) (string, error) {

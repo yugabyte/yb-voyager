@@ -315,6 +315,13 @@ func (cp *YugabyteD) ArchiveChangesStarted(archiveChangesEvent *controlPlane.Arc
 func (cp *YugabyteD) ArchiveChangesCompleted(archiveChangesEvent *controlPlane.ArchiveChangesCompletedEvent) {
 }
 
+// yugabyted has no cutover initiation phase; it never received these events.
+func (cp *YugabyteD) CutoverInitiateStarted(cutoverInitiateEvent *controlPlane.CutoverInitiateStartedEvent) {
+}
+
+func (cp *YugabyteD) CutoverInitiated(cutoverInitiatedEvent *controlPlane.CutoverInitiatedEvent) {
+}
+
 func (cp *YugabyteD) SnapshotImportStarted(snapshotImportEvent *controlPlane.SnapshotImportStartedEvent) {
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, "IN PROGRESS", "")
 }

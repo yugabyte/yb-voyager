@@ -29,6 +29,7 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/errs"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/schema/schemadrift"
@@ -144,6 +145,7 @@ var cutoverToTargetCmd = &cobra.Command{
 		if err := retrieveMigrationUUID(); err != nil {
 			utils.ErrExit("failed to get migration UUID: %w", err)
 		}
+		sendCutoverInitiateStartedEvent()
 		// yb-amp supports plain live migration only. Fall-back / fall-forward
 		// require streaming changes *out of* the target via YugabyteDB CDC, which
 		// a yb-amp compute does not provide. Fail fast with a clear message.
@@ -197,7 +199,27 @@ var cutoverToTargetCmd = &cobra.Command{
 		if err != nil {
 			utils.ErrExit("failed to initiate cutover: %w", err)
 		}
+		// InitiateCutover also returns nil when the user declines the prompt, and
+		// when an earlier run recorded the request; re-sending in that case repairs
+		// a lost first write.
+		msr, err = metaDB.GetMigrationStatusRecord()
+		if err != nil {
+			utils.ErrExit("get migration status record: %w", err)
+		}
+		if msr.CutoverToTargetRequested {
+			sendCutoverInitiatedEvent()
+		}
 	},
+}
+
+func sendCutoverInitiateStartedEvent() {
+	event := cp.CutoverInitiateStartedEvent{BaseEvent: cp.BaseEvent{EventType: "INITIATE CUTOVER", MigrationUUID: migrationUUID}}
+	controlPlane.CutoverInitiateStarted(&event)
+}
+
+func sendCutoverInitiatedEvent() {
+	event := cp.CutoverInitiatedEvent{BaseEvent: cp.BaseEvent{EventType: "INITIATE CUTOVER", MigrationUUID: migrationUUID}}
+	controlPlane.CutoverInitiated(&event)
 }
 
 func parseCutoverPreChecksToSkip(raw string) ([]string, error) {

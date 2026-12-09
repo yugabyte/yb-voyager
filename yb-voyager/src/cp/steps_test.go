@@ -40,6 +40,7 @@ func TestStepForCommand(t *testing.T) {
 		{name: "archive changes", commandPath: "yb-voyager archive changes", wantStep: "archive-changes", wantClaims: true},
 		{name: "archive parent command", commandPath: "yb-voyager archive"},
 		{name: "end migration", commandPath: "yb-voyager end migration", wantStep: "end-migration", wantClaims: true},
+		{name: "initiate cutover to target", commandPath: "yb-voyager initiate cutover to target", wantStep: "initiate-cutover", wantClaims: true},
 		{name: "export data", commandPath: "yb-voyager export data", wantStep: "export-data-from-source", wantClaims: true},
 		{name: "export data from source", commandPath: "yb-voyager export data from source", wantStep: "export-data-from-source", wantClaims: true},
 		{name: "export data from target", commandPath: "yb-voyager export data from target"},

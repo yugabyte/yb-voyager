@@ -71,6 +71,7 @@ Each command sets one entry when its phase starts and one when it completes:
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
 | archive changes | `archive_changes.started` | `archive_changes.completed` |
 | end migration | `migration.end_started` | `migration.ended` |
+| initiate cutover to target | `cutover.initiate_started` | `cutover.initiated` |
 | export data, live (source exporter) | `data.changes_export_started` | `data.changes_exported` |
 | import data, live (target importer) | `data.changes_import_started` | `data.changes_imported` |
 
@@ -116,6 +117,11 @@ the last step (for a migration with iterations, after the last one). Declining
 the prompt or failing writes no done entry. It never deletes `migration_state`
 rows, and the control plane connection does not depend on the export dir, so
 the write survives the cleanup.
+
+`initiate cutover to target` writes `cutover.initiate_started` when it starts
+and `cutover.initiated` once the cutover request is recorded in the migration
+status record, including when an earlier run already recorded it. A refused
+cutover or a declined prompt writes no done entry.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is
@@ -268,6 +274,7 @@ Command to step:
 | import data (target importer) | `import-data-to-target` |
 | finalize-schema-post-data-import, `import schema --post-snapshot-import` | `finalize-schema` |
 | end migration | `end-migration` |
+| initiate cutover to target | `initiate-cutover` |
 
 A phase's done entry and its `metadata` document are an ordinary stamped
 write; they never close the attempt. It is closed once, when the command ends.

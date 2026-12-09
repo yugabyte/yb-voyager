@@ -443,6 +443,13 @@ func (ybaeon *YBAeon) ArchiveChangesStarted(event *controlPlane.ArchiveChangesSt
 func (ybaeon *YBAeon) ArchiveChangesCompleted(event *controlPlane.ArchiveChangesCompletedEvent) {
 }
 
+// ybaeon has no cutover initiation phase; it never received these events.
+func (ybaeon *YBAeon) CutoverInitiateStarted(event *controlPlane.CutoverInitiateStartedEvent) {
+}
+
+func (ybaeon *YBAeon) CutoverInitiated(event *controlPlane.CutoverInitiatedEvent) {
+}
+
 func (ybaeon *YBAeon) SnapshotImportStarted(event *controlPlane.SnapshotImportStartedEvent) {
 	ybaeon.createAndSendEvent(&event.BaseEvent, "IN PROGRESS", nil)
 }

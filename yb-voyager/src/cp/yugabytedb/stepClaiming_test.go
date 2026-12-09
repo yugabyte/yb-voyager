@@ -357,6 +357,22 @@ func TestStepClaiming(t *testing.T) {
 		assert.Contains(t, got[0].errorMessage.String, "writing schema.finalized failed")
 	})
 
+	t.Run("initiate cutover's done event fails initiate-cutover", func(t *testing.T) {
+		migrationID := uuid.New()
+		withOperation(t, plan(t, migrationID, cp.STEP_INITIATE_CUTOVER))
+		controlPlane := newControlPlane(t)
+		require.NoError(t, controlPlane.claimStep(migrationID, cp.STEP_INITIATE_CUTOVER, neverLost(t)))
+		held := controlPlane.stepExecutionOwningDoneEvent("INITIATE CUTOVER")
+		require.NotNil(t, held)
+
+		held.recordDoneErr(errors.New("writing cutover.initiated failed"))
+		require.NoError(t, controlPlane.CloseStep(nil))
+		got := attempts(t, migrationID, cp.STEP_INITIATE_CUTOVER)
+		require.Len(t, got, 1)
+		assert.Equal(t, "failed", got[0].status)
+		assert.Contains(t, got[0].errorMessage.String, "writing cutover.initiated failed")
+	})
+
 	t.Run("a command error wins over a failed done write", func(t *testing.T) {
 		migrationID := uuid.New()
 		withOperation(t, plan(t, migrationID, cp.STEP_ASSESS_MIGRATION))

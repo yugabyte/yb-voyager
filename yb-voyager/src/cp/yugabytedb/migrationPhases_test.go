@@ -143,3 +143,11 @@ func TestEndMigrationPhase(t *testing.T) {
 	assert.Equal(t, "", phase.metadataKind)
 	assert.Equal(t, controlPlane.STEP_END_MIGRATION, stepForEventType["END MIGRATION"])
 }
+
+func TestInitiateCutoverPhase(t *testing.T) {
+	phase := migrationPhases["INITIATE CUTOVER"]
+	assert.Equal(t, "cutover.initiate_started", phase.startedEntry)
+	assert.Equal(t, "cutover.initiated", phase.doneEntry)
+	assert.Equal(t, "", phase.metadataKind)
+	assert.Equal(t, controlPlane.STEP_INITIATE_CUTOVER, stepForEventType["INITIATE CUTOVER"])
+}
