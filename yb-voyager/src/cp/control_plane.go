@@ -114,8 +114,6 @@ type ControlPlane interface {
 	// exist; only the yugabytedb control plane records it.
 	ReportCDCResources(*CDCResourcesEvent)
 
-	// Only the yugabytedb control plane records these two; the others ignore
-	// them. Nothing sent MigrationEnded before end migration did.
 	MigrationEndStarted(*MigrationEndStartedEvent)
 	MigrationEnded(*MigrationEndedEvent)
 
