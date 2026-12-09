@@ -70,7 +70,7 @@ when it completes:
 | export data | `data.snapshot_export_started` | `data.snapshot_exported` |
 | import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
-| archive changes | `data.changes_archive_started` | `data.changes_archived` |
+| archive changes | `archive_changes.started` | `archive_changes.completed` |
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.

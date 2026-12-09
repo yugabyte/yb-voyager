@@ -434,7 +434,7 @@ var migrationPhases = map[string]migrationPhase{
 	"IMPORT SCHEMA":    {"schema.import_started", "schema.imported", "", nil},
 	"IMPORT DATA":      {"data.snapshot_import_started", "data.snapshot_imported", "", nil},
 	"FINALIZE SCHEMA":  {"schema.finalize_started", "schema.finalized", "", nil},
-	"ARCHIVE CHANGES":  {"data.changes_archive_started", "data.changes_archived", "", nil},
+	"ARCHIVE CHANGES":  {"archive_changes.started", "archive_changes.completed", "", nil},
 }
 
 func payloadVersionFromDocument(payload string) (string, error) {
