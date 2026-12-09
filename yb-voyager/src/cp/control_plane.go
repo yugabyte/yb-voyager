@@ -80,9 +80,8 @@ type ControlPlane interface {
 	UpdateExportedRowCount([]*UpdateExportedRowCountEvent)
 	SnapshotExportCompleted(*SnapshotExportCompletedEvent)
 
-	// Live export only; only the yugabytedb control plane records these. A
-	// pg_dump snapshot sends the SnapshotExport events instead of
-	// LiveSnapshotExportStarted, as offline.
+	// Live export only. A pg_dump snapshot sends the SnapshotExport events
+	// instead of LiveSnapshotExportStarted, as offline.
 	LiveSnapshotExportStarted(*LiveSnapshotExportStartedEvent)
 	ChangesExportStarted(*ChangesExportStartedEvent)
 
@@ -93,7 +92,6 @@ type ControlPlane interface {
 	FinalizeSchemaStarted(*FinalizeSchemaStartedEvent)
 	FinalizeSchemaCompleted(*FinalizeSchemaCompletedEvent)
 
-	// Only the yugabytedb control plane records these; the others ignore them.
 	ArchiveChangesStarted(*ArchiveChangesStartedEvent)
 	ArchiveChangesCompleted(*ArchiveChangesCompletedEvent)
 
@@ -101,12 +99,11 @@ type ControlPlane interface {
 	UpdateImportedRowCount([]*UpdateImportedRowCountEvent)
 	SnapshotImportCompleted(*SnapshotImportCompletedEvent)
 
-	// Live import to target only; only the yugabytedb control plane records it.
+	// Live import to target only.
 	ChangesImportStarted(*ChangesImportStartedEvent)
 
-	// Live source export and live import to target only; only the yugabytedb
-	// control plane records them. cmd counts nothing for them unless
-	// WantsCDCEventCounts is true.
+	// Live source export and live import to target only. cmd counts nothing
+	// for them unless WantsCDCEventCounts is true.
 	UpdateCDCEventCounts([]*UpdateCDCEventCountsEvent)
 	WantsCDCEventCounts() bool
 
@@ -304,7 +301,7 @@ type ArchiveChangesCompletedEvent struct {
 type SnapshotImportStartedEvent struct {
 	BaseEvent
 	// A live import that imports no snapshot this run: changes-only, or resumed
-	// after its snapshot finished. Only the yugabytedb control plane reads it.
+	// after its snapshot finished.
 	NoSnapshotToImport bool
 }
 
