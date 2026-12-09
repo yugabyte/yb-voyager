@@ -1091,16 +1091,6 @@
         "type": "UNSUPPORTED_EXTENSION"
       },
       {
-        "category": "unsupported_features",
-        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
-        "impact": "LEVEL_3",
-        "name": "Unsupported Extension - vector",
-        "object_name": "",
-        "object_type": "EXTENSION",
-        "sql_statement": "CREATE EXTENSION IF NOT EXISTS vector SCHEMA schema_d7108fd530c9b1c2",
-        "type": "UNSUPPORTED_EXTENSION"
-      },
-      {
         "category": "unsupported_query_constructs",
         "category_description": "Source database queries not supported in YugabyteDB, identified by scanning system tables.",
         "impact": "LEVEL_2",

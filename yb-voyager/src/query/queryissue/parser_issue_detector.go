@@ -1658,10 +1658,3 @@ func (p *ParserIssueDetector) processTableConstraintsAsIndexes(table *queryparse
 func (p *ParserIssueDetector) IsSavepointUsed() bool {
 	return p.isSavepointUsed
 }
-func hnswOptionRangesSuggestion() string {
-	ranges := make([]string, 0, len(hnswOptionRanges))
-	for _, optionRange := range hnswOptionRanges {
-		ranges = append(ranges, fmt.Sprintf("%s between %d and %d", optionRange.option, optionRange.min, optionRange.max))
-	}
-	return fmt.Sprintf(HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_SUGGESTION, strings.Join(ranges, " and "))
-}

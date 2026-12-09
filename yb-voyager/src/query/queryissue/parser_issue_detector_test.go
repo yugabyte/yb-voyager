@@ -3659,6 +3659,9 @@ func TestVectorIndexIssues(t *testing.T) {
 		hnswL1           = `CREATE INDEX l1_idx ON public."Docs" USING hnsw ("Emb" public.vector_l1_ops);`
 		hnswExprHalfvec  = `CREATE INDEX expr_idx ON public."Docs" USING hnsw ((("Emb")::public.halfvec(3)) public.halfvec_cosine_ops);`
 		hnswMOutOfRange  = `CREATE INDEX m4_idx ON public."Docs" USING hnsw ("Emb" public.vector_cosine_ops) WITH (m='4', ef_construction='2000');`
+		hnswHexAndSpaces = `CREATE INDEX hex_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WITH (m='0x4', ef_construction=' 1001 ');`
+		hnswFloatM       = `CREATE INDEX float_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WITH (m='64.6');`
+		hnswOctalM       = `CREATE INDEX octal_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WITH (m='070');`
 		hnswPartial      = `CREATE INDEX partial_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WHERE (tenant = 1);`
 		hnswOnPartitions = `CREATE INDEX parted_idx ON ONLY public.parted USING hnsw (v public.vector_l1_ops);`
 		btreeWithOptions = `CREATE INDEX btree_idx ON public."Docs" USING btree (tenant) WITH (fillfactor='70');`
@@ -3683,6 +3686,11 @@ func TestVectorIndexIssues(t *testing.T) {
 		{hnswExprHalfvec, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "expr_idx ON public.Docs", hnswExprHalfvec, "halfvec_cosine_ops")}},
 		{hnswMOutOfRange, []QueryIssue{NewHnswIndexOptionOutOfRangeIssue("INDEX", "m4_idx ON public.Docs", hnswMOutOfRange,
 			[]string{"m = 4 (allowed 5 to 64)", "ef_construction = 2000 (allowed 50 to 1000)"})}},
+		{hnswHexAndSpaces, []QueryIssue{NewHnswIndexOptionOutOfRangeIssue("INDEX", "hex_idx ON public.Docs", hnswHexAndSpaces,
+			[]string{"m = 4 (allowed 5 to 64)", "ef_construction = 1001 (allowed 50 to 1000)"})}},
+		{hnswFloatM, []QueryIssue{NewHnswIndexOptionOutOfRangeIssue("INDEX", "float_idx ON public.Docs", hnswFloatM, []string{"m = 65 (allowed 5 to 64)"})}},
+		// octal 070 is 56, in range
+		{hnswOctalM, nil},
 		{hnswPartial, []QueryIssue{NewPartialVectorIndexIssue("INDEX", "partial_idx ON public.Docs", hnswPartial)}},
 		{hnswOnPartitions, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "parted_idx ON public.parted", hnswOnPartitions, "vector_l1_ops")}},
 		{btreeWithOptions, []QueryIssue{NewStorageParameterIssue("INDEX", "btree_idx ON public.Docs", btreeWithOptions)}},
@@ -3703,4 +3711,31 @@ func TestVectorIndexIssues(t *testing.T) {
 			assert.ElementsMatch(t, expectedWithoutVector, issues)
 		})
 	}
+}
+
+func TestParseIntReloption(t *testing.T) {
+	testCases := []struct {
+		value    string
+		expected int
+	}{
+		{"16", 16},
+		{"+16", 16},
+		{" 16 ", 16},
+		{"0x10", 16},
+		{"020", 16},
+		{"16.4", 16},
+		{"15.5", 16},
+		{"16.5", 16},
+		{"1.6e1", 16},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.value, func(t *testing.T) {
+			actual, err := parseIntReloption(tc.value)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, actual)
+		})
+	}
+
+	_, err := parseIntReloption("abc")
+	assert.ErrorContains(t, err, `parsing "abc": invalid syntax`)
 }

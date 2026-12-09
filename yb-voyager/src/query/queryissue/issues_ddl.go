@@ -162,6 +162,14 @@ func NewHnswIndexOptionOutOfRangeIssue(objectType string, objectName string, sql
 	return newQueryIssue(issue, objectType, objectName, sqlStatement, map[string]interface{}{}, map[string]interface{}{})
 }
 
+func hnswOptionRangesSuggestion() string {
+	ranges := make([]string, 0, len(hnswOptionRanges))
+	for _, optionRange := range hnswOptionRanges {
+		ranges = append(ranges, fmt.Sprintf("%s between %d and %d", optionRange.option, optionRange.min, optionRange.max))
+	}
+	return fmt.Sprintf(HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_SUGGESTION, strings.Join(ranges, " and "))
+}
+
 var partialVectorIndexIssue = issue.Issue{
 	Type:        PARTIAL_VECTOR_INDEX,
 	Name:        PARTIAL_VECTOR_INDEX_ISSUE_NAME,
