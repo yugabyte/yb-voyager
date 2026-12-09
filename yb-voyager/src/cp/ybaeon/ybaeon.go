@@ -432,11 +432,7 @@ func (ybaeon *YBAeon) FinalizeSchemaCompleted(event *controlPlane.FinalizeSchema
 	ybaeon.ImportSchemaCompleted(event.AsImportSchemaCompletedEvent())
 }
 
-// ybaeon never received live export events: a Debezium snapshot sent nothing,
-// and a pg_dump snapshot still sends SnapshotExportStarted/Completed.
-func (ybaeon *YBAeon) LiveSnapshotExportStarted(event *controlPlane.LiveSnapshotExportStartedEvent) {
-}
-
+// ybaeon never received live export events.
 func (ybaeon *YBAeon) ChangesExportStarted(event *controlPlane.ChangesExportStartedEvent) {
 }
 

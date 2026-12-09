@@ -267,13 +267,12 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 		}
 	})
 
-	t.Run("changes export start completes the snapshot in the same statement", func(t *testing.T) {
+	t.Run("changes export start writes only its own entry", func(t *testing.T) {
 		liveUUID := uuid.New()
 		for _, event := range []MigrationEvent{
-			{MigrationUUID: liveUUID, EventType: "EXPORT DATA", Status: STATUS_IN_PROGRESS},
-			{MigrationUUID: liveUUID, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: "EXPORT DATA"},
+			{MigrationUUID: liveUUID, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS},
 			// a resumed export reports streaming again
-			{MigrationUUID: liveUUID, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: "EXPORT DATA"},
+			{MigrationUUID: liveUUID, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS},
 		} {
 			require.NoError(t, controlPlane.sendMigrationEvent(event))
 		}
@@ -282,7 +281,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 				SELECT DISTINCT ON (name) name, value FROM voyager_core.migration_state
 				WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
 		require.NoError(t, err)
-		assert.Equal(t, "data.changes_export_started=true,data.snapshot_export_started=true,data.snapshot_exported=true", current)
+		assert.Equal(t, "data.changes_export_started=true", current)
 
 		assert.ErrorContains(t, controlPlane.sendMigrationEvent(MigrationEvent{MigrationUUID: liveUUID,
 			EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: "NO SUCH PHASE"}),

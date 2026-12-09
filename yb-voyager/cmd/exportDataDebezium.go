@@ -468,16 +468,10 @@ func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[st
 	}
 
 	progressTracker := NewProgressTracker(tableNameToApproxRowCountMap)
-	// Decided before Start, from what the previous run left: a resumed export is
-	// already streaming and Debezium does not snapshot again.
-	reportSnapshotStart := liveSnapshotExportStartIsReported(exporterRole, exportType, config.SnapshotMode, snapshotAlreadyExported)
 	debezium := dbzm.NewDebezium(config)
 	err := debezium.Start()
 	if err != nil {
 		return fmt.Errorf("failed to start debezium: %w", err)
-	}
-	if reportSnapshotStart {
-		sendLiveSnapshotExportStartedEvent()
 	}
 
 	err = metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
@@ -658,7 +652,7 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 			if err != nil {
 				utils.ErrExit("failed to update migration status record: %w", err)
 			}
-			sendChangesExportStartedEvent(config.SnapshotMode != "never")
+			sendChangesExportStartedEvent()
 		}
 
 		utils.PrintAndLogfInfo("streaming changes to a local queue file...")
@@ -670,49 +664,11 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 	return true, nil
 }
 
-// Only a live source export whose snapshot Debezium takes reports its start; a
-// pg_dump snapshot reports it from exportDataOffline.
-func liveSnapshotExportStartIsReported(role, exportType, snapshotMode string, snapshotAlreadyExported func() (bool, error)) bool {
-	if role != SOURCE_DB_EXPORTER_ROLE || !changeStreamingIsEnabled(exportType) || snapshotMode == "never" {
-		return false
-	}
-	exported, err := snapshotAlreadyExported()
-	if err != nil {
-		log.Warnf("not reporting the snapshot export start to the control plane: %v", err)
-		return false
-	}
-	return !exported
-}
-
-// Reports errors instead of exiting, unlike dataIsExported and
-// dbzm.IsMigrationInStreamingMode: reporting must not fail the export.
-func snapshotAlreadyExported() (bool, error) {
-	msr, err := metaDB.GetMigrationStatusRecord()
-	if err != nil {
-		return false, fmt.Errorf("get migration status record: %w", err)
-	}
-	if msr.ExportDataDone {
-		return true, nil
-	}
-	// The status file says STREAMING before ExportDataDone is set.
-	status, err := dbzm.ReadExportStatus(filepath.Join(exportDir, "data", "export_status.json"))
-	if err != nil {
-		return false, fmt.Errorf("read debezium export status: %w", err)
-	}
-	return status != nil && status.SnapshotExportIsComplete(), nil
-}
-
-func sendLiveSnapshotExportStartedEvent() {
-	event := cp.LiveSnapshotExportStartedEvent{}
-	initBaseSourceEvent(&event.BaseEvent, "EXPORT DATA")
-	controlPlane.LiveSnapshotExportStarted(&event)
-}
-
 // Sent each time a live source export starts streaming, including on resume:
 // the entries it sets are already true then, and re-setting them restores any
 // write a crash lost.
-func sendChangesExportStartedEvent(snapshotExported bool) {
-	event := cp.ChangesExportStartedEvent{SnapshotExported: snapshotExported}
+func sendChangesExportStartedEvent() {
+	event := cp.ChangesExportStartedEvent{}
 	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
 	controlPlane.ChangesExportStarted(&event)
 }

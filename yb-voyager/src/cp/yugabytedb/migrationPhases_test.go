@@ -51,25 +51,17 @@ func TestExportChangesPhase(t *testing.T) {
 	assert.Equal(t, "data.changes_exported", phase.doneEntry)
 	assert.Equal(t, "", phase.metadataKind)
 	assert.Equal(t, controlPlane.STEP_EXPORT_DATA_FROM_SOURCE, stepForEventType["EXPORT CHANGES"])
-	assert.Equal(t, "data.snapshot_exported", migrationPhases[SNAPSHOT_EXPORT_EVENT_TYPE].doneEntry)
 }
 
-func TestChangesExportStartedCompletesTheSnapshotOnlyWhenDebeziumExportedIt(t *testing.T) {
-	for _, snapshotExported := range []bool{true, false} {
-		ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 1)}
-		id := uuid.New()
-		ydb.ChangesExportStarted(&controlPlane.ChangesExportStartedEvent{
-			BaseEvent:        controlPlane.BaseEvent{EventType: "EXPORT CHANGES", MigrationUUID: id},
-			SnapshotExported: snapshotExported,
-		})
-		event := <-ydb.eventChan
-		ydb.waitGroup.Done()
-		want := ""
-		if snapshotExported {
-			want = "EXPORT DATA"
-		}
-		assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: want}, event)
-	}
+func TestChangesExportStartedCompletesNoPhase(t *testing.T) {
+	ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 1)}
+	id := uuid.New()
+	ydb.ChangesExportStarted(&controlPlane.ChangesExportStartedEvent{
+		BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CHANGES", MigrationUUID: id},
+	})
+	event := <-ydb.eventChan
+	ydb.waitGroup.Done()
+	assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS}, event)
 }
 
 func TestPhaseStartedStatementPlaceholders(t *testing.T) {
