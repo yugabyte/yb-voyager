@@ -304,11 +304,7 @@ func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.F
 	cp.ImportSchemaCompleted(finalizeSchemaEvent.AsImportSchemaCompletedEvent())
 }
 
-// yugabyted never received live export events: a Debezium snapshot sent
-// nothing, and a pg_dump snapshot still sends SnapshotExportStarted/Completed.
-func (cp *YugabyteD) LiveSnapshotExportStarted(snapshotExportEvent *controlPlane.LiveSnapshotExportStartedEvent) {
-}
-
+// yugabyted never received live export events.
 func (cp *YugabyteD) ChangesExportStarted(changesExportEvent *controlPlane.ChangesExportStartedEvent) {
 }
 

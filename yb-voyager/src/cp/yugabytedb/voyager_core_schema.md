@@ -76,19 +76,17 @@ Each command sets one entry when its phase starts and one when it completes:
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
 
-A live `export data` (`--export-type snapshot-and-changes`) writes the
-snapshot entries too, then the changes entries:
+A live `export data` (`--export-type snapshot-and-changes`) writes these
+entries:
 
 - PostgreSQL: the snapshot entries bracket the pg_dump snapshot, as offline.
   `data.changes_export_started` is written when Debezium starts streaming.
-- Other sources, where Debezium takes the snapshot:
-  `data.snapshot_export_started` is written when Debezium starts its
-  snapshot. `data.snapshot_exported` and `data.changes_export_started` are
-  written in one statement when Debezium switches to streaming.
+- Other sources (Debezium takes the snapshot): only
+  `data.changes_export_started` is written, when Debezium starts streaming.
+  Their snapshot is not reported yet.
 - `--export-type changes-only` writes only `data.changes_export_started`.
-- A resumed export (no `--start-clean`) is already streaming, so it does not
-  write `data.snapshot_export_started` again. It re-writes the entries set
-  when streaming starts, which are already true.
+- A resumed export (no `--start-clean`) is already streaming. It re-writes
+  `data.changes_export_started`, which is already true.
 - `data.changes_exported` is not written yet.
 - Only the source exporter writes these; `export data from target` does not.
 
