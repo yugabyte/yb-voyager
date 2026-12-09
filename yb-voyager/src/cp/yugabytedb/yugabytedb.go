@@ -231,18 +231,11 @@ func (cp *YugabyteDB) SnapshotExportCompleted(snapshotExportEvent *controlPlane.
 	cp.createAndSendEvent(&snapshotExportEvent.BaseEvent, STATUS_COMPLETED, "")
 }
 
-func (cp *YugabyteDB) LiveSnapshotExportStarted(snapshotExportEvent *controlPlane.LiveSnapshotExportStartedEvent) {
-	cp.createAndSendEvent(&snapshotExportEvent.BaseEvent, STATUS_IN_PROGRESS, "")
-}
-
 func (cp *YugabyteDB) ChangesExportStarted(changesExportEvent *controlPlane.ChangesExportStartedEvent) {
 	migrationEvent := MigrationEvent{
 		MigrationUUID: changesExportEvent.MigrationUUID,
 		EventType:     changesExportEvent.EventType,
 		Status:        STATUS_IN_PROGRESS,
-	}
-	if changesExportEvent.SnapshotExported {
-		migrationEvent.CompletesPhase = SNAPSHOT_EXPORT_EVENT_TYPE
 	}
 	cp.publishMigrationEvent(migrationEvent)
 }
@@ -527,7 +520,6 @@ type migrationPhase struct {
 	payloadVersion func(payload string) (string, error)
 }
 
-const SNAPSHOT_EXPORT_EVENT_TYPE = "EXPORT DATA"
 const SNAPSHOT_IMPORT_EVENT_TYPE = "IMPORT DATA"
 
 // Keyed by the event type of controlPlane.BaseEvent.
