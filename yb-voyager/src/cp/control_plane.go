@@ -101,7 +101,7 @@ type ControlPlane interface {
 	UpdateImportedRowCount([]*UpdateImportedRowCountEvent)
 	SnapshotImportCompleted(*SnapshotImportCompletedEvent)
 
-	// Live import to target only; only the yugabytedb control plane records it.
+	// Live import to target only.
 	ChangesImportStarted(*ChangesImportStartedEvent)
 
 	MigrationEnded(*MigrationEndedEvent)
@@ -295,7 +295,7 @@ type ArchiveChangesCompletedEvent struct {
 type SnapshotImportStartedEvent struct {
 	BaseEvent
 	// A live import that imports no snapshot this run: changes-only, or resumed
-	// after its snapshot finished. Only the yugabytedb control plane reads it.
+	// after its snapshot finished.
 	NoSnapshotToImport bool
 }
 
