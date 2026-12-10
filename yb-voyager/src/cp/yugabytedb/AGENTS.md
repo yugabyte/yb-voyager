@@ -87,15 +87,18 @@ Full design: `design-specs/cp-step-claiming.md`.
   every pending table as `not_started` with 0 rows, and the upsert overwrites
   the row. It is correct again after the table's next progress update.
 - **Live migration is partly covered.** A live source `export data` writes
-  `data.changes_export_started`, but not `data.changes_exported`. Only the
+  `data.changes_export_started`, and `data.changes_exported` when cutover to
+  target is processed. Only the
   pg_dump snapshot (PostgreSQL) writes snapshot entries and `source`/`export`
   rows; a Debezium snapshot (non-PostgreSQL sources) writes neither. A `--start-clean`
   re-run leaves `data.changes_export_started` true during its new snapshot.
   A live `import data` to target writes the snapshot entries around the
-  snapshot load and `data.changes_import_started`, but not
-  `data.changes_imported`; a `--start-clean` re-run leaves
+  snapshot load, `data.changes_import_started`, and `data.changes_imported`
+  when cutover to target is processed; a `--start-clean` re-run leaves
   `data.changes_import_started` true during its new snapshot. A resume after
   the snapshot finished and a changes-only import write no snapshot entries.
+  Both exit paths for an already-processed cutover re-send the done event
+  first, so the command still exits non-zero.
   `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration
   column. Both streams also get the `cdc_*` counts.

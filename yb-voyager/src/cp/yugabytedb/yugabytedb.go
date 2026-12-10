@@ -234,6 +234,10 @@ func (cp *YugabyteDB) ChangesExportStarted(changesExportEvent *controlPlane.Chan
 	cp.createAndSendEvent(&changesExportEvent.BaseEvent, STATUS_IN_PROGRESS, "")
 }
 
+func (cp *YugabyteDB) ChangesExportCompleted(changesExportEvent *controlPlane.ChangesExportCompletedEvent) {
+	cp.createAndSendEvent(&changesExportEvent.BaseEvent, STATUS_COMPLETED, "")
+}
+
 func (cp *YugabyteDB) UpdateExportedRowCount(
 	snapshotExportTablesMetrics []*controlPlane.UpdateExportedRowCountEvent) {
 
@@ -297,6 +301,10 @@ func (cp *YugabyteDB) SnapshotImportCompleted(snapshotImportEvent *controlPlane.
 
 func (cp *YugabyteDB) ChangesImportStarted(changesImportEvent *controlPlane.ChangesImportStartedEvent) {
 	cp.createAndSendEvent(&changesImportEvent.BaseEvent, STATUS_IN_PROGRESS, "")
+}
+
+func (cp *YugabyteDB) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
+	cp.createAndSendEvent(&changesImportEvent.BaseEvent, STATUS_COMPLETED, "")
 }
 
 func (cp *YugabyteDB) UpdateImportedRowCount(
