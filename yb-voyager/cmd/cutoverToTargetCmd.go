@@ -195,18 +195,13 @@ var cutoverToTargetCmd = &cobra.Command{
 				utils.ErrExit("%w", err)
 			}
 		}
-		err = InitiateCutover("target", bool(prepareForFallBack), bool(useYBgRPCConnector))
+		requested, err := InitiateCutover("target", bool(prepareForFallBack), bool(useYBgRPCConnector))
 		if err != nil {
 			utils.ErrExit("failed to initiate cutover: %w", err)
 		}
-		// InitiateCutover also returns nil when the user declines the prompt, and
-		// when an earlier run recorded the request; re-sending in that case repairs
-		// a lost first write.
-		msr, err = metaDB.GetMigrationStatusRecord()
-		if err != nil {
-			utils.ErrExit("get migration status record: %w", err)
-		}
-		if msr.CutoverToTargetRequested {
+		// Also sent when an earlier run recorded the request, which repairs a lost
+		// first write.
+		if requested {
 			sendCutoverInitiatedEvent()
 		}
 	},
