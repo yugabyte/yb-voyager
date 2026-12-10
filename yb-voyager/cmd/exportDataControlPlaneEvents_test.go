@@ -70,7 +70,7 @@ func TestExportCutoverEvents(t *testing.T) {
 	}
 }
 
-func TestReportChangesExportCompletedBeforeExitResendsOnlyTheDoneEntries(t *testing.T) {
+func TestResendExportCutoverDoneEntries(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
 	recorder := &liveExportEventRecorder{NoopControlPlane: noopcp.New()}

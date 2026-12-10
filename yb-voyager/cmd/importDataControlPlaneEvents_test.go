@@ -85,7 +85,7 @@ func TestImportCutoverEvents(t *testing.T) {
 	}
 }
 
-func TestReportChangesImportCompletedBeforeExitResendsOnlyTheDoneEntries(t *testing.T) {
+func TestResendImportCutoverDoneEntries(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
 	recorder := &liveImportCutoverRecorder{NoopControlPlane: noopcp.New()}
