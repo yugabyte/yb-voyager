@@ -670,9 +670,8 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 	return true, nil
 }
 
-// Sent each time a live source export starts streaming, including on resume:
-// the entries it sets are already true then, and re-setting them restores any
-// write a crash lost.
+// Sent each time a live source export starts streaming, a resume included, so a
+// resume restores data.changes_export_started if the first run's write was lost.
 func sendChangesExportStartedEvent() {
 	event := cp.ChangesExportStartedEvent{}
 	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
