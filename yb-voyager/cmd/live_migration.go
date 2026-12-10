@@ -126,10 +126,8 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 		log.Info("cutover is initiated and the event is detected..")
 		return nil
 	}
-	// importData runs this only after importSnapshotData returned, so any
-	// snapshot is fully imported.
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
-		sendChangesImportStartedEvent(importSnapshotRequired())
+		sendChangesImportStartedEvent()
 	}
 	log.Infof("NUM_EVENT_CHANNELS: %d, EVENT_CHANNEL_SIZE: %d, MAX_EVENTS_PER_BATCH: %d, MAX_INTERVAL_BETWEEN_BATCHES: %d",
 		NUM_EVENT_CHANNELS, EVENT_CHANNEL_SIZE, MAX_EVENTS_PER_BATCH, MAX_INTERVAL_BETWEEN_BATCHES)

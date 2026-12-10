@@ -90,18 +90,18 @@ entries:
 - `data.changes_exported` is not written yet.
 - Only the source exporter writes these; `export data from target` does not.
 
-A live `import data` writes the snapshot entries too, then the changes entries:
+A live `import data` (`--export-type snapshot-and-changes`) writes these
+entries:
 
-- `data.snapshot_import_started` is written when the import starts.
-- `data.snapshot_imported` and `data.changes_import_started` are written in
-  one statement when the snapshot is loaded and streaming starts.
-- `--export-type changes-only` writes no snapshot entry while it streams,
-  only `data.changes_import_started`.
-- A resumed import (no `--start-clean`) whose snapshot is already loaded does
-  not write `data.snapshot_import_started` again. It re-writes the entries set
-  when streaming starts, which are already true.
-- `data.snapshot_imported` is also written when `import data` ends without
-  fall-back or fall-forward, changes-only included. `data.changes_imported` is not written yet.
+- The snapshot entries bracket the snapshot load, as offline:
+  `data.snapshot_import_started` when it starts and `data.snapshot_imported`
+  when it finishes. A run that imports no snapshot data writes neither.
+- `data.changes_import_started` is written when streaming starts.
+- `--export-type changes-only` writes only `data.changes_import_started`.
+- A resumed import (no `--start-clean`) whose snapshot is already loaded
+  writes no snapshot entries. It re-writes `data.changes_import_started`, which
+  is already true.
+- `data.changes_imported` is not written yet.
 - Only the target importer writes these; `import data to source` and
   `import data to source-replica` do not.
 
