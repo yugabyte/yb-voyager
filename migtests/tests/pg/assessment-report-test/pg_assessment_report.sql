@@ -62,6 +62,11 @@ CREATE TABLE vector_table (
     vector_data public.vector(10)
 );
 
+-- schema2 runs this file with search_path=schema2, so pgvector's operator classes need the public prefix
+CREATE INDEX vector_table_ivfflat_idx ON vector_table USING ivfflat (vector_data public.vector_l2_ops);
+CREATE INDEX vector_table_hnsw_l1_idx ON vector_table USING hnsw (vector_data public.vector_l1_ops);
+CREATE INDEX vector_table_hnsw_m4_idx ON vector_table USING hnsw (vector_data public.vector_l2_ops) WITH (m = 4);
+
 -- Unsupported Extensions
 CREATE EXTENSION IF NOT EXISTS plpython3u;
 CREATE EXTENSION IF NOT EXISTS plperl;

@@ -57,9 +57,9 @@
             },
             {
                 "ObjectType": "INDEX",
-                "TotalCount": 30,
+                "TotalCount": 36,
                 "InvalidCount": 24,
-                "ObjectNames": "idx1 ON public.combined_tbl, idx2 ON public.combined_tbl, idx3 ON public.combined_tbl, idx4 ON public.combined_tbl, idx5 ON public.combined_tbl, idx6 ON public.combined_tbl, idx7 ON public.combined_tbl, idx8 ON public.combined_tbl, idx9 ON public.combined_tbl, idx_array ON public.documents, idx_box_data ON public.mixed_data_types_table1, idx_box_data_brin ON public.mixed_data_types_table1, idx_citext ON public.citext_type, idx_citext1 ON public.citext_type, idx_citext2 ON public.citext_type, idx_inet ON public.inet_type, idx_inet1 ON public.inet_type, idx_json ON public.test_jsonb, idx_json2 ON public.test_jsonb, idx_orders_shipped_date ON public.orders2, idx_ordersentry_processed_at ON public.ordersentry, idx_point_data ON public.mixed_data_types_table1, idx_valid ON public.test_jsonb, tsquery_idx ON public.ts_query_table, tsvector_idx ON public.documents, users_unique_nulls_not_distinct_index_email ON public.users_unique_nulls_not_distinct_index, idx_box_data ON schema2.mixed_data_types_table1, idx_box_data_spgist ON schema2.mixed_data_types_table1, idx_point_data ON schema2.mixed_data_types_table1, users_unique_nulls_not_distinct_index_email ON schema2.users_unique_nulls_not_distinct_index"
+                "ObjectNames": "idx1 ON public.combined_tbl, idx2 ON public.combined_tbl, idx3 ON public.combined_tbl, idx4 ON public.combined_tbl, idx5 ON public.combined_tbl, idx6 ON public.combined_tbl, idx7 ON public.combined_tbl, idx8 ON public.combined_tbl, idx9 ON public.combined_tbl, idx_array ON public.documents, idx_box_data ON public.mixed_data_types_table1, idx_box_data_brin ON public.mixed_data_types_table1, idx_citext ON public.citext_type, idx_citext1 ON public.citext_type, idx_citext2 ON public.citext_type, idx_inet ON public.inet_type, idx_inet1 ON public.inet_type, idx_json ON public.test_jsonb, idx_json2 ON public.test_jsonb, idx_orders_shipped_date ON public.orders2, idx_ordersentry_processed_at ON public.ordersentry, idx_point_data ON public.mixed_data_types_table1, idx_valid ON public.test_jsonb, tsquery_idx ON public.ts_query_table, tsvector_idx ON public.documents, users_unique_nulls_not_distinct_index_email ON public.users_unique_nulls_not_distinct_index, idx_box_data ON schema2.mixed_data_types_table1, idx_box_data_spgist ON schema2.mixed_data_types_table1, idx_point_data ON schema2.mixed_data_types_table1, users_unique_nulls_not_distinct_index_email ON schema2.users_unique_nulls_not_distinct_index, vector_table_hnsw_l1_idx ON public.vector_table, vector_table_hnsw_m4_idx ON public.vector_table, vector_table_ivfflat_idx ON public.vector_table, vector_table_hnsw_l1_idx ON schema2.vector_table, vector_table_hnsw_m4_idx ON schema2.vector_table, vector_table_ivfflat_idx ON schema2.vector_table"
             },
             {
                 "ObjectType": "FUNCTION",
@@ -830,8 +830,11 @@
             "ObjectType": "EXTENSION",
             "ObjectName": "vector",
             "SqlStatement": "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;",
-            "DocsLink": "https://docs.yugabyte.com/preview/explore/ysql-language-features/pg-extensions/",
-            "MinimumVersionsFixedIn": null
+            "DocsLink": "https://docs.yugabyte.com/v2025.2/additional-features/pg-extensions/extension-pgvector/",
+            "MinimumVersionsFixedIn": {
+                "2025.2": "2025.2.6.0",
+                "2026.1": "2026.1.1.0"
+            }
         },
         {
             "Category": "unsupported_features",
@@ -2644,6 +2647,42 @@
             "SizeInBytes": 8192
         },
         {
+            "SchemaName": "public",
+            "ObjectName": "vector_table_hnsw_l1_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "public.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "public",
+            "ObjectName": "vector_table_hnsw_m4_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "public.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "public",
+            "ObjectName": "vector_table_ivfflat_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "public.vector_table",
+            "SizeInBytes": 835584
+        },
+        {
             "SchemaName": "schema2",
             "ObjectName": "audit",
             "RowCount": 4,
@@ -3134,6 +3173,42 @@
             "ObjectType": "primary key",
             "ParentTableName": "schema2.vector_table",
             "SizeInBytes": 8192
+        },
+        {
+            "SchemaName": "schema2",
+            "ObjectName": "vector_table_hnsw_l1_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "schema2.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "schema2",
+            "ObjectName": "vector_table_hnsw_m4_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "schema2.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "schema2",
+            "ObjectName": "vector_table_ivfflat_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "schema2.vector_table",
+            "SizeInBytes": 835584
         },
         {
             "SchemaName": "test_views",

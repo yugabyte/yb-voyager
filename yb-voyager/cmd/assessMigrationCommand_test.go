@@ -668,6 +668,104 @@ func Test_AssessMigration_InheritedTablesAfterAnalyze(t *testing.T) {
 	assert.Equal(t, expectedTableRowCounts, actualTableRowCounts)
 }
 
+func Test_AssessMigration_VectorIndexes(t *testing.T) {
+	postgresContainer := testcontainers.NewTestContainer("postgresql", nil)
+	err := postgresContainer.Start(context.Background())
+	require.NoError(t, err, "failed to start postgres container")
+	pgContainer, ok := postgresContainer.(*testcontainers.PostgresContainer)
+	require.True(t, ok)
+	require.NoError(t, pgContainer.InstallPgvector(context.Background()))
+
+	// the indexes from https://github.com/yugabyte/yb-voyager/issues/3968
+	postgresContainer.ExecuteSqls(
+		`CREATE SCHEMA test_schema;`,
+		`CREATE EXTENSION vector SCHEMA test_schema;`,
+		`CREATE TABLE test_schema."Docs" (id int PRIMARY KEY, tenant int, v test_schema.vector(3), h test_schema.halfvec(3), b bit(3), s test_schema.sparsevec(3));`,
+		`INSERT INTO test_schema."Docs" SELECT i, i % 3, ('[' || i || ',2,3]')::test_schema.vector, ('[' || i || ',2,3]')::test_schema.halfvec, '101', '{1:1}/3' FROM generate_series(1, 100) i;`,
+		`CREATE INDEX t_a_hnsw_opts ON test_schema."Docs" USING hnsw (v test_schema.vector_l2_ops) WITH (m = 16, ef_construction = 64);`,
+		`CREATE INDEX t_b_ivf ON test_schema."Docs" USING ivfflat (v test_schema.vector_cosine_ops) WITH (lists = 1);`,
+		`CREATE INDEX t_c_half ON test_schema."Docs" USING hnsw (h test_schema.halfvec_l2_ops);`,
+		`CREATE INDEX t_d_bit ON test_schema."Docs" USING hnsw (b test_schema.bit_hamming_ops);`,
+		`CREATE INDEX t_e_sparse ON test_schema."Docs" USING hnsw (s test_schema.sparsevec_l2_ops);`,
+		`CREATE INDEX t_f_l1 ON test_schema."Docs" USING hnsw (v test_schema.vector_l1_ops);`,
+		`CREATE INDEX t_g_m4 ON test_schema."Docs" USING hnsw (v test_schema.vector_cosine_ops) WITH (m = 4);`,
+		`CREATE INDEX t_h_partial ON test_schema."Docs" USING hnsw (v test_schema.vector_l2_ops) WHERE tenant = 1;`,
+		`ANALYZE test_schema."Docs";`,
+	)
+	defer postgresContainer.ExecuteSqls(`DROP SCHEMA test_schema CASCADE;`)
+
+	type reportedIssue struct {
+		Type        string
+		ObjectName  string
+		Description string
+	}
+	toReported := func(issue queryissue.QueryIssue) reportedIssue {
+		description := lo.Ternary(issue.Suggestion == "", issue.Description, utils.JoinSentences(issue.Description, issue.Suggestion))
+		return reportedIssue{Type: issue.Type, ObjectName: issue.ObjectName, Description: description}
+	}
+	vectorExtensionIssue := toReported(queryissue.NewVectorExtensionIssue("EXTENSION", queryissue.VECTOR_EXTENSION, ""))
+	vectorIndexIssues := []reportedIssue{
+		toReported(queryissue.NewUnsupportedIvfflatIndexMethodIssue("INDEX", "t_b_ivf ON test_schema.Docs", "")),
+		toReported(queryissue.NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "t_c_half ON test_schema.Docs", "", "halfvec_l2_ops")),
+		toReported(queryissue.NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "t_d_bit ON test_schema.Docs", "", "bit_hamming_ops")),
+		toReported(queryissue.NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "t_e_sparse ON test_schema.Docs", "", "sparsevec_l2_ops")),
+		toReported(queryissue.NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "t_f_l1 ON test_schema.Docs", "", "vector_l1_ops")),
+		toReported(queryissue.NewHnswIndexOptionOutOfRangeIssue("INDEX", "t_g_m4 ON test_schema.Docs", "", []string{"m = 4 (allowed 5 to 64)"})),
+		toReported(queryissue.NewPartialVectorIndexIssue("INDEX", "t_h_partial ON test_schema.Docs", "")),
+	}
+	// STORAGE_PARAMETERS is checked too: hnsw and ivfflat options must no longer raise it
+	checkedIssueTypes := []string{
+		queryissue.UNSUPPORTED_EXTENSION,
+		queryissue.STORAGE_PARAMETERS,
+		queryissue.UNSUPPORTED_IVFFLAT_INDEX_METHOD,
+		queryissue.HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS,
+		queryissue.HNSW_INDEX_OPTION_OUT_OF_RANGE,
+		queryissue.PARTIAL_VECTOR_INDEX,
+	}
+
+	testCases := []struct {
+		name            string
+		targetDbVersion string
+		expectedIssues  []reportedIssue
+	}{
+		{"target supports vector", "2026.1.1.0", vectorIndexIssues},
+		{"target without vector", "2026.1.0.0", []reportedIssue{vectorExtensionIssue}},
+		{"2025.2 target supports vector", "2025.2.6.0", vectorIndexIssues},
+		{"2025.2 target without vector", "2025.2.3.0", []reportedIssue{vectorExtensionIssue}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			exportDir = testutils.CreateTempExportDir()
+			defer testutils.RemoveTempExportDir(exportDir)
+
+			_, err := testutils.RunVoyagerCommand(postgresContainer, "assess-migration", []string{
+				"--source-db-schema", "test_schema",
+				"--iops-capture-interval", "0",
+				"--target-db-version", tc.targetDbVersion,
+				"--export-dir", exportDir,
+				"--yes",
+			}, nil, false)
+			require.NoError(t, err, "failed to run assess-migration command")
+
+			assessmentReportPath := filepath.Join(exportDir, "assessment", "reports", fmt.Sprintf("%s.json", ASSESSMENT_FILE_NAME))
+			report, err := ParseJSONToAssessmentReport(assessmentReportPath)
+			require.NoError(t, err, "failed to parse json report file %q", assessmentReportPath)
+
+			var actualIssues []reportedIssue
+			for _, issue := range report.Issues {
+				// the container is shared, so ignore extensions other tests may have created
+				if issue.Type == queryissue.UNSUPPORTED_EXTENSION && issue.ObjectName != queryissue.VECTOR_EXTENSION {
+					continue
+				}
+				if slices.Contains(checkedIssueTypes, issue.Type) {
+					actualIssues = append(actualIssues, reportedIssue{Type: issue.Type, ObjectName: issue.ObjectName, Description: issue.Description})
+				}
+			}
+			assert.ElementsMatch(t, tc.expectedIssues, actualIssues)
+		})
+	}
+}
+
 func getRecommendedSQLFromAssessmentIssue(issue AssessmentIssue) (string, bool) {
 	if issue.Details == nil {
 		return "", false

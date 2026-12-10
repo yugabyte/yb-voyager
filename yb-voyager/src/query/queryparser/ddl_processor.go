@@ -534,9 +534,14 @@ func (indexProcessor *IndexProcessor) Process(parseTree *pg_query.ParseResult) (
 			options:{def_elem:{defname:"fillfactor" arg:{string:{sval:"70"}} ...
 			here again similar to ALTER table Storage parameters options is the high level field in for WITH options.
 		*/
-		NumStorageOptions:     len(indexNode.IndexStmt.GetOptions()),
+		StorageOptions:        make(map[string]string),
 		Params:                indexProcessor.parseIndexParams(indexNode.IndexStmt.IndexParams),
 		WhereClausePredicates: make([]WhereClausePredicate, 0),
+		IsPartial:             indexNode.IndexStmt.WhereClause != nil,
+	}
+	for _, option := range indexNode.IndexStmt.GetOptions() {
+		defElem := option.GetDefElem()
+		index.StorageOptions[defElem.GetDefname()] = NormalizeDefElemArgToString(defElem.GetArg())
 	}
 	index.WhereClausePredicates = indexProcessor.parseWhereClause(indexNode.IndexStmt.WhereClause)
 
@@ -563,6 +568,7 @@ func (indexProcessor *IndexProcessor) parseIndexParams(params []*pg_query.Node) 
 			ColName:      i.GetIndexElem().GetName(),
 			IsExpression: i.GetIndexElem().GetExpr() != nil,
 		}
+		_, ip.OpclassName = getSchemaAndObjectName(i.GetIndexElem().GetOpclass())
 		if ip.IsExpression {
 			//For the expression index case to report in case casting to unsupported types #3
 			typeNames := i.GetIndexElem().GetExpr().GetTypeCast().GetTypeName().GetNames()
@@ -717,14 +723,16 @@ func (ip *IndexProcessor) parseItemsInList(list []*pg_query.Node, colName, op st
 }
 
 type Index struct {
-	SchemaName            string
-	IndexName             string
-	TableName             string
-	AccessMethod          string
-	IsUnique              bool
-	NumStorageOptions     int
+	SchemaName   string
+	IndexName    string
+	TableName    string
+	AccessMethod string
+	IsUnique     bool
+	// WITH options by name, e.g. fillfactor or hnsw's m
+	StorageOptions        map[string]string
 	Params                []IndexParam
 	WhereClausePredicates []WhereClausePredicate
+	IsPartial             bool
 }
 
 // All the where clause separated by AND / OR operators - not storing the relation with respect to operators for now
@@ -749,6 +757,8 @@ type IndexParam struct {
 	ExprCastTypeName    string //In case of expression and casting to a type
 	ExprCastTypeSchema  string //In case of expression and casting to a type
 	IsExprCastArrayType bool
+	// without its schema; empty when the column uses its type's default operator class
+	OpclassName string
 	//Add more fields
 }
 

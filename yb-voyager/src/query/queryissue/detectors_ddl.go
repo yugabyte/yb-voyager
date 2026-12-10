@@ -18,7 +18,10 @@ package queryissue
 
 import (
 	"fmt"
+	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	goerrors "github.com/go-errors/errors"
 
@@ -844,10 +847,23 @@ func (d *IndexIssueDetector) DetectIssues(obj queryparser.DDLObject) ([]QueryIss
 			"", // query string
 		))
 
+	case queryparser.IVFFLAT_ACCESS_METHOD:
+		issues = append(issues, NewUnsupportedIvfflatIndexMethodIssue(
+			obj.GetObjectType(),
+			index.GetObjectName(),
+			"", // query string
+		))
+
+	case queryparser.HNSW_ACCESS_METHOD:
+		hnswIssues, err := detectHnswIndexIssues(obj, index)
+		if err != nil {
+			return nil, err
+		}
+		issues = append(issues, hnswIssues...)
 	}
 
-	// Check for storage parameters
-	if index.NumStorageOptions > 0 {
+	// YugabyteDB keeps hnsw's options, and the vector index issues cover the ones it rejects
+	if len(index.StorageOptions) > 0 && !slices.Contains(vectorIndexAccessMethods, index.AccessMethod) {
 		issues = append(issues, NewStorageParameterIssue(
 			obj.GetObjectType(),
 			index.GetObjectName(),
@@ -970,6 +986,55 @@ func (d *IndexIssueDetector) DetectIssues(obj queryparser.DDLObject) ([]QueryIss
 		}
 	}
 	return issues, nil
+}
+
+func detectHnswIndexIssues(obj queryparser.DDLObject, index *queryparser.Index) ([]QueryIssue, error) {
+	var issues []QueryIssue
+	for _, param := range index.Params {
+		if param.OpclassName != "" && !slices.Contains(supportedHnswOperatorClasses, param.OpclassName) {
+			issues = append(issues, NewHnswIndexUnsupportedOperatorClassIssue(obj.GetObjectType(), index.GetObjectName(), "", param.OpclassName))
+			break
+		}
+	}
+
+	var outOfRangeOptions []string
+	for _, optionRange := range hnswOptionRanges {
+		value, ok := index.StorageOptions[optionRange.option]
+		if !ok {
+			continue
+		}
+		intValue, err := parseIntReloption(value)
+		if err != nil {
+			return nil, goerrors.Errorf("parsing option %s=%q of index %s: %v", optionRange.option, value, index.GetObjectName(), err)
+		}
+		if intValue >= optionRange.min && intValue <= optionRange.max {
+			continue
+		}
+		outOfRangeOptions = append(outOfRangeOptions, fmt.Sprintf("%s = %d (allowed %d to %d)", optionRange.option, intValue, optionRange.min, optionRange.max))
+	}
+	if len(outOfRangeOptions) > 0 {
+		issues = append(issues, NewHnswIndexOptionOutOfRangeIssue(obj.GetObjectType(), index.GetObjectName(), "", outOfRangeOptions))
+	}
+
+	if index.IsPartial {
+		issues = append(issues, NewPartialVectorIndexIssue(obj.GetObjectType(), index.GetObjectName(), ""))
+	}
+	return issues, nil
+}
+
+// parseIntReloption reads an integer reloption the way PostgreSQL's parse_int does, since pg_dump
+// keeps the value as typed: strtol base 0 (so '0x40' and '070' are hex and octal) with surrounding
+// whitespace allowed, then a float rounded half to even (so '4.6' is 5).
+func parseIntReloption(value string) (int, error) {
+	value = strings.TrimSpace(value)
+	if intValue, err := strconv.ParseInt(value, 0, 32); err == nil {
+		return int(intValue), nil
+	}
+	floatValue, err := strconv.ParseFloat(value, 64)
+	if err != nil {
+		return 0, err
+	}
+	return int(math.RoundToEven(floatValue)), nil
 }
 
 func (i *IndexIssueDetector) reportVariousIndexPerfOptimizationsOnFirstColumnOfIndex(index *queryparser.Index) ([]QueryIssue, error) {
@@ -1479,11 +1544,17 @@ func (e *ExtensionIssueDetector) DetectIssues(obj queryparser.DDLObject) ([]Quer
 
 	issues := make([]QueryIssue, 0)
 	if !slices.Contains(SupportedExtensionsOnYB, extension.GetObjectName()) {
-		issues = append(issues, NewExtensionsIssue(
-			obj.GetObjectType(),
-			extension.GetObjectName(),
-			"",
-		))
+		if extension.GetObjectName() == VECTOR_EXTENSION {
+			issues = append(issues, NewVectorExtensionIssue(obj.GetObjectType(),
+				extension.GetObjectName(),
+				""))
+		} else {
+			issues = append(issues, NewExtensionsIssue(
+				obj.GetObjectType(),
+				extension.GetObjectName(),
+				"",
+			))
+		}
 	}
 
 	return issues, nil

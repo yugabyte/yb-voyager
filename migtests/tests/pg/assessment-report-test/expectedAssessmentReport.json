@@ -2,7 +2,7 @@
     "VoyagerVersion": "main",
     "TargetDBVersion": "2024.2.0.0",
     "MigrationComplexity": "HIGH",
-    "MigrationComplexityExplanation": "Found 21 Level 2 issue(s) and 13 Level 3 issue(s), resulting in HIGH migration complexity",
+    "MigrationComplexityExplanation": "Found 21 Level 2 issue(s) and 12 Level 3 issue(s), resulting in HIGH migration complexity",
     "SchemaSummary": {
         "Description": "Objects that will be created on the target YugabyteDB.",
         "DbName": "pg_assessment_report_test_assess",
@@ -28,7 +28,7 @@
             {
                 "ObjectType": "EXTENSION",
                 "TotalCount": 10,
-                "InvalidCount": 5,
+                "InvalidCount": 4,
                 "ObjectNames": "plperl, plpython3u, citext, hstore, lo, pg_stat_statements, pgcrypto, pglogical, postgis, vector"
             },
             {
@@ -57,9 +57,9 @@
             },
             {
                 "ObjectType": "INDEX",
-                "TotalCount": 30,
-                "InvalidCount": 24,
-                "ObjectNames": "idx_orders_shipped_date ON public.orders2, idx_ordersentry_processed_at ON public.ordersentry, idx1 ON public.combined_tbl, idx2 ON public.combined_tbl, idx3 ON public.combined_tbl, idx4 ON public.combined_tbl, idx5 ON public.combined_tbl, idx6 ON public.combined_tbl, idx7 ON public.combined_tbl, idx8 ON public.combined_tbl, idx9 ON public.combined_tbl, idx_array ON public.documents, idx_box_data ON public.mixed_data_types_table1, idx_box_data_brin ON public.mixed_data_types_table1, idx_citext ON public.citext_type, idx_citext1 ON public.citext_type, idx_citext2 ON public.citext_type, idx_inet ON public.inet_type, idx_inet1 ON public.inet_type, idx_json ON public.test_jsonb, idx_json2 ON public.test_jsonb, idx_point_data ON public.mixed_data_types_table1, idx_valid ON public.test_jsonb, tsquery_idx ON public.ts_query_table, tsvector_idx ON public.documents, users_unique_nulls_not_distinct_index_email ON public.users_unique_nulls_not_distinct_index, idx_box_data ON schema2.mixed_data_types_table1, idx_box_data_spgist ON schema2.mixed_data_types_table1, idx_point_data ON schema2.mixed_data_types_table1, users_unique_nulls_not_distinct_index_email ON schema2.users_unique_nulls_not_distinct_index"
+                "TotalCount": 36,
+                "InvalidCount": 30,
+                "ObjectNames": "idx_orders_shipped_date ON public.orders2, idx_ordersentry_processed_at ON public.ordersentry, idx1 ON public.combined_tbl, idx2 ON public.combined_tbl, idx3 ON public.combined_tbl, idx4 ON public.combined_tbl, idx5 ON public.combined_tbl, idx6 ON public.combined_tbl, idx7 ON public.combined_tbl, idx8 ON public.combined_tbl, idx9 ON public.combined_tbl, idx_array ON public.documents, idx_box_data ON public.mixed_data_types_table1, idx_box_data_brin ON public.mixed_data_types_table1, idx_citext ON public.citext_type, idx_citext1 ON public.citext_type, idx_citext2 ON public.citext_type, idx_inet ON public.inet_type, idx_inet1 ON public.inet_type, idx_json ON public.test_jsonb, idx_json2 ON public.test_jsonb, idx_point_data ON public.mixed_data_types_table1, idx_valid ON public.test_jsonb, tsquery_idx ON public.ts_query_table, tsvector_idx ON public.documents, users_unique_nulls_not_distinct_index_email ON public.users_unique_nulls_not_distinct_index, idx_box_data ON schema2.mixed_data_types_table1, idx_box_data_spgist ON schema2.mixed_data_types_table1, idx_point_data ON schema2.mixed_data_types_table1, users_unique_nulls_not_distinct_index_email ON schema2.users_unique_nulls_not_distinct_index, vector_table_hnsw_l1_idx ON public.vector_table, vector_table_hnsw_m4_idx ON public.vector_table, vector_table_ivfflat_idx ON public.vector_table, vector_table_hnsw_l1_idx ON schema2.vector_table, vector_table_hnsw_m4_idx ON schema2.vector_table, vector_table_ivfflat_idx ON schema2.vector_table"
             },
             {
                 "ObjectType": "FUNCTION",
@@ -230,6 +230,84 @@
         {
             "Category": "unsupported_features",
             "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
+            "Type": "HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS",
+            "Name": "HNSW index with unsupported operator class",
+            "Description": "The HNSW index uses the operator class 'vector_l1_ops', which is not supported in YugabyteDB. Drop the index, or recreate it as an HNSW index on a vector column with vector_l2_ops, vector_ip_ops or vector_cosine_ops.",
+            "Impact": "LEVEL_1",
+            "ObjectType": "INDEX",
+            "ObjectName": "vector_table_hnsw_l1_idx ON public.vector_table",
+            "SqlStatement": "CREATE INDEX vector_table_hnsw_l1_idx ON public.vector_table USING hnsw (vector_data public.vector_l1_ops);",
+            "DocsLink": "https://docs.yugabyte.com/preview/additional-features/pg-extensions/extension-pgvector/",
+            "MinimumVersionsFixedIn": null
+        },
+        {
+            "Category": "unsupported_features",
+            "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
+            "Type": "HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS",
+            "Name": "HNSW index with unsupported operator class",
+            "Description": "The HNSW index uses the operator class 'vector_l1_ops', which is not supported in YugabyteDB. Drop the index, or recreate it as an HNSW index on a vector column with vector_l2_ops, vector_ip_ops or vector_cosine_ops.",
+            "Impact": "LEVEL_1",
+            "ObjectType": "INDEX",
+            "ObjectName": "vector_table_hnsw_l1_idx ON schema2.vector_table",
+            "SqlStatement": "CREATE INDEX vector_table_hnsw_l1_idx ON schema2.vector_table USING hnsw (vector_data public.vector_l1_ops);",
+            "DocsLink": "https://docs.yugabyte.com/preview/additional-features/pg-extensions/extension-pgvector/",
+            "MinimumVersionsFixedIn": null
+        },
+        {
+            "Category": "unsupported_features",
+            "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
+            "Type": "HNSW_INDEX_OPTION_OUT_OF_RANGE",
+            "Name": "HNSW index option out of range",
+            "Description": "The HNSW index sets options outside the ranges YugabyteDB accepts: m = 4 (allowed 5 to 64). Set m between 5 and 64 and ef_construction between 50 and 1000.",
+            "Impact": "LEVEL_1",
+            "ObjectType": "INDEX",
+            "ObjectName": "vector_table_hnsw_m4_idx ON public.vector_table",
+            "SqlStatement": "CREATE INDEX vector_table_hnsw_m4_idx ON public.vector_table USING hnsw (vector_data public.vector_l2_ops) WITH (m='4');",
+            "DocsLink": "https://docs.yugabyte.com/preview/additional-features/pg-extensions/extension-pgvector/",
+            "MinimumVersionsFixedIn": null
+        },
+        {
+            "Category": "unsupported_features",
+            "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
+            "Type": "HNSW_INDEX_OPTION_OUT_OF_RANGE",
+            "Name": "HNSW index option out of range",
+            "Description": "The HNSW index sets options outside the ranges YugabyteDB accepts: m = 4 (allowed 5 to 64). Set m between 5 and 64 and ef_construction between 50 and 1000.",
+            "Impact": "LEVEL_1",
+            "ObjectType": "INDEX",
+            "ObjectName": "vector_table_hnsw_m4_idx ON schema2.vector_table",
+            "SqlStatement": "CREATE INDEX vector_table_hnsw_m4_idx ON schema2.vector_table USING hnsw (vector_data public.vector_l2_ops) WITH (m='4');",
+            "DocsLink": "https://docs.yugabyte.com/preview/additional-features/pg-extensions/extension-pgvector/",
+            "MinimumVersionsFixedIn": null
+        },
+        {
+            "Category": "unsupported_features",
+            "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
+            "Type": "UNSUPPORTED_IVFFLAT_INDEX_METHOD",
+            "Name": "Index with IVFFLAT access method",
+            "Description": "The schema contains an index with an access method 'IVFFLAT' which is not supported in YugabyteDB. Drop the index, or recreate it as an HNSW index on a vector column with vector_l2_ops, vector_ip_ops or vector_cosine_ops.",
+            "Impact": "LEVEL_1",
+            "ObjectType": "INDEX",
+            "ObjectName": "vector_table_ivfflat_idx ON schema2.vector_table",
+            "SqlStatement": "CREATE INDEX vector_table_ivfflat_idx ON schema2.vector_table USING ivfflat (vector_data);",
+            "DocsLink": "https://docs.yugabyte.com/preview/additional-features/pg-extensions/extension-pgvector/",
+            "MinimumVersionsFixedIn": null
+        },
+        {
+            "Category": "unsupported_features",
+            "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
+            "Type": "UNSUPPORTED_IVFFLAT_INDEX_METHOD",
+            "Name": "Index with IVFFLAT access method",
+            "Description": "The schema contains an index with an access method 'IVFFLAT' which is not supported in YugabyteDB. Drop the index, or recreate it as an HNSW index on a vector column with vector_l2_ops, vector_ip_ops or vector_cosine_ops.",
+            "Impact": "LEVEL_1",
+            "ObjectType": "INDEX",
+            "ObjectName": "vector_table_ivfflat_idx ON public.vector_table",
+            "SqlStatement": "CREATE INDEX vector_table_ivfflat_idx ON public.vector_table USING ivfflat (vector_data);",
+            "DocsLink": "https://docs.yugabyte.com/preview/additional-features/pg-extensions/extension-pgvector/",
+            "MinimumVersionsFixedIn": null
+        },
+        {
+            "Category": "unsupported_features",
+            "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
             "Type": "UNSUPPORTED_GIST_INDEX_METHOD",
             "Name": "Index with GIST access method",
             "Description": "The schema contains an index with an access method 'GIST' which is not supported in YugabyteDB.",
@@ -354,19 +432,6 @@
             "ObjectType": "EXTENSION",
             "ObjectName": "plperl",
             "SqlStatement": "CREATE EXTENSION IF NOT EXISTS plperl WITH SCHEMA pg_catalog;",
-            "DocsLink": "https://docs.yugabyte.com/preview/explore/ysql-language-features/pg-extensions/",
-            "MinimumVersionsFixedIn": null
-        },
-        {
-            "Category": "unsupported_features",
-            "CategoryDescription": "Features of the source database that are not supported on the target YugabyteDB.",
-            "Type": "UNSUPPORTED_EXTENSION",
-            "Name": "Unsupported Extension",
-            "Description": "This extension is not supported in YugabyteDB by default.",
-            "Impact": "LEVEL_3",
-            "ObjectType": "EXTENSION",
-            "ObjectName": "vector",
-            "SqlStatement": "CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;",
             "DocsLink": "https://docs.yugabyte.com/preview/explore/ysql-language-features/pg-extensions/",
             "MinimumVersionsFixedIn": null
         },
@@ -2020,6 +2085,42 @@
         },
         {
             "SchemaName": "public",
+            "ObjectName": "vector_table_hnsw_l1_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "public.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "public",
+            "ObjectName": "vector_table_hnsw_m4_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "public.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "public",
+            "ObjectName": "vector_table_ivfflat_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "public.vector_table",
+            "SizeInBytes": 835584
+        },
+        {
+            "SchemaName": "public",
             "ObjectName": "WITH",
             "RowCount": 3,
             "ColumnCount": 2,
@@ -2965,6 +3066,42 @@
             "ObjectType": "primary key",
             "ParentTableName": "schema2.vector_table",
             "SizeInBytes": 8192
+        },
+        {
+            "SchemaName": "schema2",
+            "ObjectName": "vector_table_hnsw_l1_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "schema2.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "schema2",
+            "ObjectName": "vector_table_hnsw_m4_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "schema2.vector_table",
+            "SizeInBytes": 16384
+        },
+        {
+            "SchemaName": "schema2",
+            "ObjectName": "vector_table_ivfflat_idx",
+            "RowCount": null,
+            "ColumnCount": 1,
+            "ReadsPerSecond": 0,
+            "WritesPerSecond": 0,
+            "IsIndex": true,
+            "ObjectType": "index",
+            "ParentTableName": "schema2.vector_table",
+            "SizeInBytes": 835584
         },
         {
             "SchemaName": "test_views",

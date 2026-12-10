@@ -3620,3 +3620,128 @@ func TestGetUnderlyingTypes(t *testing.T) {
 		})
 	}
 }
+
+func TestVectorExtensionSupportByTargetVersion(t *testing.T) {
+	const createVector = `CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public;`
+	const createPostgis = `CREATE EXTENSION IF NOT EXISTS postgis WITH SCHEMA public;`
+	testCases := []struct {
+		name           string
+		stmt           string
+		targetVersion  *ybversion.YBVersion
+		expectedIssues []QueryIssue
+	}{
+		{"vector before 2026.1.1.0", createVector, ybversion.V2026_1_0_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
+		{"vector from 2026.1.1.0", createVector, ybversion.V2026_1_1_0, nil},
+		{"vector before 2025.2.6.0", createVector, ybversion.V2025_2_3_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
+		{"vector from 2025.2.6.0", createVector, ybversion.V2025_2_6_0, nil},
+		{"vector in an older series", createVector, ybversion.V2025_1_4_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
+		{"other extensions stay unsupported", createPostgis, ybversion.V2026_1_1_0, []QueryIssue{NewExtensionsIssue("EXTENSION", "postgis", createPostgis)}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			detector := NewParserIssueDetector()
+			issues, err := detector.GetDDLIssues(tc.stmt, tc.targetVersion)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tc.expectedIssues, issues)
+		})
+	}
+}
+
+func TestVectorIndexIssues(t *testing.T) {
+	const (
+		table            = `CREATE TABLE public."Docs" (id int PRIMARY KEY, tenant int, "Emb" public.vector(3), h public.halfvec(3), b bit(3), s public.sparsevec(3));`
+		partitionedTable = `CREATE TABLE public.parted (id int, v public.vector(3)) PARTITION BY RANGE (id);`
+
+		hnswWithOptions  = `CREATE INDEX hnsw_opts ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WITH (m='16', ef_construction='64');`
+		hnswIp           = `CREATE INDEX hnsw_ip ON public."Docs" USING hnsw ("Emb" public.vector_ip_ops);`
+		ivfflat          = `CREATE INDEX ivf ON public."Docs" USING ivfflat ("Emb" public.vector_cosine_ops) WITH (lists='1');`
+		hnswHalfvec      = `CREATE INDEX "Half_Idx" ON public."Docs" USING hnsw (h public.halfvec_l2_ops);`
+		hnswBit          = `CREATE INDEX bit_idx ON public."Docs" USING hnsw (b public.bit_hamming_ops);`
+		hnswSparse       = `CREATE INDEX sparse_idx ON public."Docs" USING hnsw (s public.sparsevec_l2_ops);`
+		hnswL1           = `CREATE INDEX l1_idx ON public."Docs" USING hnsw ("Emb" public.vector_l1_ops);`
+		hnswExprHalfvec  = `CREATE INDEX expr_idx ON public."Docs" USING hnsw ((("Emb")::public.halfvec(3)) public.halfvec_cosine_ops);`
+		hnswMOutOfRange  = `CREATE INDEX m4_idx ON public."Docs" USING hnsw ("Emb" public.vector_cosine_ops) WITH (m='4', ef_construction='2000');`
+		hnswHexAndSpaces = `CREATE INDEX hex_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WITH (m='0x4', ef_construction=' 1001 ');`
+		hnswFloatM       = `CREATE INDEX float_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WITH (m='64.6');`
+		hnswOctalM       = `CREATE INDEX octal_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WITH (m='070');`
+		hnswPartial      = `CREATE INDEX partial_idx ON public."Docs" USING hnsw ("Emb" public.vector_l2_ops) WHERE (tenant = 1);`
+		hnswOnPartitions = `CREATE INDEX parted_idx ON ONLY public.parted USING hnsw (v public.vector_l1_ops);`
+		btreeWithOptions = `CREATE INDEX btree_idx ON public."Docs" USING btree (tenant) WITH (fillfactor='70');`
+	)
+	detector := NewParserIssueDetector()
+	for _, ddl := range []string{table, partitionedTable} {
+		require.NoError(t, detector.ParseAndProcessDDL(ddl))
+	}
+	detector.FinalizeTablesMetadata()
+
+	testCases := []struct {
+		stmt           string
+		expectedIssues []QueryIssue
+	}{
+		{hnswWithOptions, nil},
+		{hnswIp, nil},
+		{ivfflat, []QueryIssue{NewUnsupportedIvfflatIndexMethodIssue("INDEX", "ivf ON public.Docs", ivfflat)}},
+		{hnswHalfvec, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "Half_Idx ON public.Docs", hnswHalfvec, "halfvec_l2_ops")}},
+		{hnswBit, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "bit_idx ON public.Docs", hnswBit, "bit_hamming_ops")}},
+		{hnswSparse, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "sparse_idx ON public.Docs", hnswSparse, "sparsevec_l2_ops")}},
+		{hnswL1, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "l1_idx ON public.Docs", hnswL1, "vector_l1_ops")}},
+		{hnswExprHalfvec, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "expr_idx ON public.Docs", hnswExprHalfvec, "halfvec_cosine_ops")}},
+		{hnswMOutOfRange, []QueryIssue{NewHnswIndexOptionOutOfRangeIssue("INDEX", "m4_idx ON public.Docs", hnswMOutOfRange,
+			[]string{"m = 4 (allowed 5 to 64)", "ef_construction = 2000 (allowed 50 to 1000)"})}},
+		{hnswHexAndSpaces, []QueryIssue{NewHnswIndexOptionOutOfRangeIssue("INDEX", "hex_idx ON public.Docs", hnswHexAndSpaces,
+			[]string{"m = 4 (allowed 5 to 64)", "ef_construction = 1001 (allowed 50 to 1000)"})}},
+		{hnswFloatM, []QueryIssue{NewHnswIndexOptionOutOfRangeIssue("INDEX", "float_idx ON public.Docs", hnswFloatM, []string{"m = 65 (allowed 5 to 64)"})}},
+		// octal 070 is 56, in range
+		{hnswOctalM, nil},
+		{hnswPartial, []QueryIssue{NewPartialVectorIndexIssue("INDEX", "partial_idx ON public.Docs", hnswPartial)}},
+		{hnswOnPartitions, []QueryIssue{NewHnswIndexUnsupportedOperatorClassIssue("INDEX", "parted_idx ON public.parted", hnswOnPartitions, "vector_l1_ops")}},
+		{btreeWithOptions, []QueryIssue{NewStorageParameterIssue("INDEX", "btree_idx ON public.Docs", btreeWithOptions)}},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.stmt, func(t *testing.T) {
+			for _, targetVersion := range []*ybversion.YBVersion{ybversion.V2026_1_1_0, ybversion.V2025_2_6_0} {
+				issues, err := detector.GetDDLIssues(tc.stmt, targetVersion)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, tc.expectedIssues, issues, "target %s", targetVersion)
+			}
+
+			// a target without the vector extension reports none of these, only the extension itself
+			var expectedWithoutVector []QueryIssue
+			if tc.stmt == btreeWithOptions {
+				expectedWithoutVector = tc.expectedIssues
+			}
+			for _, targetVersion := range []*ybversion.YBVersion{ybversion.V2026_1_0_0, ybversion.V2025_2_3_0} {
+				issues, err := detector.GetDDLIssues(tc.stmt, targetVersion)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, expectedWithoutVector, issues, "target %s", targetVersion)
+			}
+		})
+	}
+}
+
+func TestParseIntReloption(t *testing.T) {
+	testCases := []struct {
+		value    string
+		expected int
+	}{
+		{"16", 16},
+		{"+16", 16},
+		{" 16 ", 16},
+		{"0x10", 16},
+		{"020", 16},
+		{"16.4", 16},
+		{"15.5", 16},
+		{"16.5", 16},
+		{"1.6e1", 16},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.value, func(t *testing.T) {
+			actual, err := parseIntReloption(tc.value)
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, actual)
+		})
+	}
+
+	_, err := parseIntReloption("abc")
+	assert.ErrorContains(t, err, `parsing "abc": invalid syntax`)
+}

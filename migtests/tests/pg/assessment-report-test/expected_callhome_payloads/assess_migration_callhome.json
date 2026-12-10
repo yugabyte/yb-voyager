@@ -7,6 +7,12 @@
     "payload_version": 2.0,
     "target_db_version": "2025.1.0.0",
     "anonymized_ddls": [
+      "CREATE INDEX index_66e59edff5e30751 ON schema_a1717e859fc83d39.table_72da587ee1dbe1ef USING ivfflat (col_0ceb93caf428eae5)",
+      "CREATE INDEX index_66e59edff5e30751 ON schema_d7108fd530c9b1c2.table_72da587ee1dbe1ef USING ivfflat (col_0ceb93caf428eae5)",
+      "CREATE INDEX index_a6007d93b267d148 ON schema_a1717e859fc83d39.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_422bdb0be6d85ce2)",
+      "CREATE INDEX index_a6007d93b267d148 ON schema_d7108fd530c9b1c2.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_422bdb0be6d85ce2)",
+      "CREATE INDEX index_a81542caf48efdd7 ON schema_a1717e859fc83d39.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_b99e1f29799cc0a9) WITH (m='4')",
+      "CREATE INDEX index_a81542caf48efdd7 ON schema_d7108fd530c9b1c2.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_b99e1f29799cc0a9) WITH (m='4')",
       "ALTER INDEX schema_a1717e859fc83d39.table_6d83e0e549809e8e ATTACH PARTITION schema_a1717e859fc83d39.table_4b49c9db08a1bca3",
       "ALTER INDEX schema_a1717e859fc83d39.table_6d83e0e549809e8e ATTACH PARTITION schema_a1717e859fc83d39.table_b01a57b710e05e83",
       "ALTER INDEX schema_a1717e859fc83d39.table_6d83e0e549809e8e ATTACH PARTITION schema_a1717e859fc83d39.table_bb721d67db56c7a8",
@@ -502,6 +508,66 @@
       "SET xmloption TO const_a8bf02cf9a2c120f"
     ],
     "assessment_issues": [
+      {
+        "category": "unsupported_features",
+        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
+        "impact": "LEVEL_1",
+        "name": "HNSW index with unsupported operator class",
+        "object_name": "",
+        "object_type": "INDEX",
+        "sql_statement": "CREATE INDEX index_a6007d93b267d148 ON schema_d7108fd530c9b1c2.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_422bdb0be6d85ce2)",
+        "type": "HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS"
+      },
+      {
+        "category": "unsupported_features",
+        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
+        "impact": "LEVEL_1",
+        "name": "HNSW index with unsupported operator class",
+        "object_name": "",
+        "object_type": "INDEX",
+        "sql_statement": "CREATE INDEX index_a6007d93b267d148 ON schema_a1717e859fc83d39.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_422bdb0be6d85ce2)",
+        "type": "HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS"
+      },
+      {
+        "category": "unsupported_features",
+        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
+        "impact": "LEVEL_1",
+        "name": "HNSW index option out of range",
+        "object_name": "",
+        "object_type": "INDEX",
+        "sql_statement": "CREATE INDEX index_a81542caf48efdd7 ON schema_d7108fd530c9b1c2.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_b99e1f29799cc0a9) WITH (m='4')",
+        "type": "HNSW_INDEX_OPTION_OUT_OF_RANGE"
+      },
+      {
+        "category": "unsupported_features",
+        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
+        "impact": "LEVEL_1",
+        "name": "HNSW index option out of range",
+        "object_name": "",
+        "object_type": "INDEX",
+        "sql_statement": "CREATE INDEX index_a81542caf48efdd7 ON schema_a1717e859fc83d39.table_72da587ee1dbe1ef USING hnsw (col_0ceb93caf428eae5 opclass_b7e858e7a9a26f9f.opclass_b99e1f29799cc0a9) WITH (m='4')",
+        "type": "HNSW_INDEX_OPTION_OUT_OF_RANGE"
+      },
+      {
+        "category": "unsupported_features",
+        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
+        "impact": "LEVEL_1",
+        "name": "Index with IVFFLAT access method",
+        "object_name": "",
+        "object_type": "INDEX",
+        "sql_statement": "CREATE INDEX index_66e59edff5e30751 ON schema_a1717e859fc83d39.table_72da587ee1dbe1ef USING ivfflat (col_0ceb93caf428eae5)",
+        "type": "UNSUPPORTED_IVFFLAT_INDEX_METHOD"
+      },
+      {
+        "category": "unsupported_features",
+        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
+        "impact": "LEVEL_1",
+        "name": "Index with IVFFLAT access method",
+        "object_name": "",
+        "object_type": "INDEX",
+        "sql_statement": "CREATE INDEX index_66e59edff5e30751 ON schema_d7108fd530c9b1c2.table_72da587ee1dbe1ef USING ivfflat (col_0ceb93caf428eae5)",
+        "type": "UNSUPPORTED_IVFFLAT_INDEX_METHOD"
+      },
       {
         "category": "migration_caveats",
         "category_description": "Migration Caveats highlights the current limitations with the migration workflow.",
@@ -1091,16 +1157,6 @@
         "type": "UNSUPPORTED_EXTENSION"
       },
       {
-        "category": "unsupported_features",
-        "category_description": "Features of the source database that are not supported on the target YugabyteDB.",
-        "impact": "LEVEL_3",
-        "name": "Unsupported Extension - vector",
-        "object_name": "",
-        "object_type": "EXTENSION",
-        "sql_statement": "CREATE EXTENSION IF NOT EXISTS vector SCHEMA schema_d7108fd530c9b1c2",
-        "type": "UNSUPPORTED_EXTENSION"
-      },
-      {
         "category": "unsupported_query_constructs",
         "category_description": "Source database queries not supported in YugabyteDB, identified by scanning system tables.",
         "impact": "LEVEL_2",
@@ -1557,6 +1613,48 @@
     "control_plane_type": "",
     "error": "",
     "index_sizing_stats": [
+      {
+        "object_name": "index_66e59edff5e30751",
+        "reads_per_second": 0,
+        "schema_name": "schema_a1717e859fc83d39",
+        "size_in_bytes": 835584,
+        "writes_per_second": 0
+      },
+      {
+        "object_name": "index_66e59edff5e30751",
+        "reads_per_second": 0,
+        "schema_name": "schema_d7108fd530c9b1c2",
+        "size_in_bytes": 835584,
+        "writes_per_second": 0
+      },
+      {
+        "object_name": "index_a6007d93b267d148",
+        "reads_per_second": 0,
+        "schema_name": "schema_a1717e859fc83d39",
+        "size_in_bytes": 16384,
+        "writes_per_second": 0
+      },
+      {
+        "object_name": "index_a6007d93b267d148",
+        "reads_per_second": 0,
+        "schema_name": "schema_d7108fd530c9b1c2",
+        "size_in_bytes": 16384,
+        "writes_per_second": 0
+      },
+      {
+        "object_name": "index_a81542caf48efdd7",
+        "reads_per_second": 0,
+        "schema_name": "schema_a1717e859fc83d39",
+        "size_in_bytes": 16384,
+        "writes_per_second": 0
+      },
+      {
+        "object_name": "index_a81542caf48efdd7",
+        "reads_per_second": 0,
+        "schema_name": "schema_d7108fd530c9b1c2",
+        "size_in_bytes": 16384,
+        "writes_per_second": 0
+      },
       {
         "object_name": "index_00a02a89661bc1f2",
         "reads_per_second": 0,
@@ -2345,10 +2443,10 @@
           "TotalCount": 4
         },
         {
-          "InvalidCount": 24,
+          "InvalidCount": 30,
           "ObjectNames": "",
           "ObjectType": "INDEX",
-          "TotalCount": 30
+          "TotalCount": 36
         },
         {
           "InvalidCount": 32,
@@ -2388,7 +2486,7 @@
       "SchemaNames": null
     },
     "sizing": {
-      "colocated_reasoning": "Recommended instance type with 4 vCPU and 16 GiB memory could fit 142 objects (99 tables/materialized views and 43 explicit/implicit indexes) with 6.73 MB size and throughput requirement of 0 reads/sec and 0 writes/sec as sharded. Non leaf partition tables/indexes and unsupported tables/indexes were not considered.",
+      "colocated_reasoning": "Recommended instance type with 4 vCPU and 16 GiB memory could fit 148 objects (99 tables/materialized views and 49 explicit/implicit indexes) with 8.33 MB size and throughput requirement of 0 reads/sec and 0 writes/sec as sharded. Non leaf partition tables/indexes and unsupported tables/indexes were not considered.",
       "colocated_tables": [],
       "estimated_time_in_min_for_import": 1,
       "estimated_time_in_min_for_import_without_redundant_indexes": 1,

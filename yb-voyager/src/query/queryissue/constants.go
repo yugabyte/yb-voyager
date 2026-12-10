@@ -16,6 +16,8 @@ limitations under the License.
 
 package queryissue
 
+import "github.com/yugabyte/yb-voyager/yb-voyager/src/query/queryparser"
+
 // Types
 const (
 	STORED_GENERATED_COLUMNS                 = "STORED_GENERATED_COLUMNS"
@@ -23,6 +25,10 @@ const (
 	UNSUPPORTED_GIST_INDEX_METHOD            = "UNSUPPORTED_GIST_INDEX_METHOD"
 	UNSUPPORTED_BRIN_INDEX_METHOD            = "UNSUPPORTED_BRIN_INDEX_METHOD"
 	UNSUPPORTED_SPGIST_INDEX_METHOD          = "UNSUPPORTED_SPGIST_INDEX_METHOD"
+	UNSUPPORTED_IVFFLAT_INDEX_METHOD         = "UNSUPPORTED_IVFFLAT_INDEX_METHOD"
+	HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS    = "HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS"
+	HNSW_INDEX_OPTION_OUT_OF_RANGE           = "HNSW_INDEX_OPTION_OUT_OF_RANGE"
+	PARTIAL_VECTOR_INDEX                     = "PARTIAL_VECTOR_INDEX"
 	STORAGE_PARAMETERS                       = "STORAGE_PARAMETERS"
 	ALTER_TABLE_SET_COLUMN_ATTRIBUTE         = "ALTER_TABLE_SET_COLUMN_ATTRIBUTE"
 	ALTER_TABLE_CLUSTER_ON                   = "ALTER_TABLE_CLUSTER_ON"
@@ -231,9 +237,13 @@ const (
 	INDEX_ON_ARRAY_DATATYPE_ISSUE_NAME         = "Index on column with array datatype"
 	INDEX_ON_USER_DEFINED_DATATYPE_ISSUE_NAME  = "Index on column with user defined datatype"
 
-	UNSUPPORTED_GIST_INDEX_METHOD_ISSUE_NAME   = "Index with GIST access method"
-	UNSUPPORTED_BRIN_INDEX_METHOD_ISSUE_NAME   = "Index with BRIN access method"
-	UNSUPPORTED_SPGIST_INDEX_METHOD_ISSUE_NAME = "Index with SPGIST access method"
+	UNSUPPORTED_GIST_INDEX_METHOD_ISSUE_NAME         = "Index with GIST access method"
+	UNSUPPORTED_BRIN_INDEX_METHOD_ISSUE_NAME         = "Index with BRIN access method"
+	UNSUPPORTED_SPGIST_INDEX_METHOD_ISSUE_NAME       = "Index with SPGIST access method"
+	UNSUPPORTED_IVFFLAT_INDEX_METHOD_ISSUE_NAME      = "Index with IVFFLAT access method"
+	HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS_ISSUE_NAME = "HNSW index with unsupported operator class"
+	HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_NAME        = "HNSW index option out of range"
+	PARTIAL_VECTOR_INDEX_ISSUE_NAME                  = "Partial vector index"
 
 	PK_UK_ON_CITEXT_DATATYPE_ISSUE_NAME        = "Primary/Unique key on column with citext datatype"
 	PK_UK_ON_TSVECTOR_DATATYPE_ISSUE_NAME      = "Primary/Unique key on column with tsvector datatype"
@@ -385,6 +395,9 @@ const (
 	UNLOGGED_TABLES_ISSUE_DESCRIPTION                                = "UNLOGGED tables are not yet supported in YugabyteDB."
 	UNSUPPORTED_INDEX_METHOD_DESCRIPTION                             = "The schema contains an index with an access method '%v' which is not supported in YugabyteDB."
 	STORAGE_PARAMETERS_ISSUE_DESCRIPTION                             = "Storage parameters in tables, indexes, and constraints are not yet supported in YugabyteDB."
+	HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS_ISSUE_DESCRIPTION          = "The HNSW index uses the operator class '%v', which is not supported in YugabyteDB."
+	HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_DESCRIPTION                 = "The HNSW index sets options outside the ranges YugabyteDB accepts: %v."
+	PARTIAL_VECTOR_INDEX_ISSUE_DESCRIPTION                           = "Partial vector indexes are not supported in YugabyteDB."
 	ALTER_TABLE_SET_COLUMN_ATTRIBUTE_ISSUE_DESCRIPTION               = "ALTER TABLE .. ALTER COLUMN .. SET ( attribute = value ) is not yet supported in YugabyteDB."
 	ALTER_TABLE_CLUSTER_ON_ISSUE_DESCRIPTION                         = "ALTER TABLE CLUSTER is not yet supported in YugabyteDB."
 	ALTER_TABLE_DISABLE_RULE_ISSUE_DESCRIPTION                       = "ALTER TABLE name DISABLE RULE is not yet supported in YugabyteDB."
@@ -553,6 +566,9 @@ const (
 	STORED_GENERATED_COLUMN_ISSUE_SUGGESTION                  = "Using Triggers to update the generated columns is one way to work around this issue."
 	UNLOGGED_TABLES_ISSUE_SUGGESTION                          = "Remove UNLOGGED keyword to make it work"
 	STORAGE_PARAMETERS_ISSUE_SUGGESTION                       = "Remove the storage parameters from the DDL"
+	VECTOR_INDEX_ISSUE_SUGGESTION                             = "Drop the index, or recreate it as an HNSW index on a vector column with vector_l2_ops, vector_ip_ops or vector_cosine_ops."
+	HNSW_INDEX_OPTION_OUT_OF_RANGE_ISSUE_SUGGESTION           = "Set %v."
+	PARTIAL_VECTOR_INDEX_ISSUE_SUGGESTION                     = "Remove the WHERE clause from the index, or drop the index."
 	ALTER_TABLE_SET_COLUMN_ATTRIBUTE_ISSUE_SUGGESTION         = "Remove it from the exported schema"
 	ALTER_TABLE_CLUSTER_ON_ISSUE_SUGGESTION                   = "Remove it from the exported schema."
 	ALTER_TABLE_DISABLE_RULE_ISSUE_SUGGESTION                 = "Remove this and the rule '%s' from the exported schema to be not enabled on the table."
@@ -575,3 +591,30 @@ const (
 	NULL_FREQUENCY_THRESHOLD      = 40 // percentage of nulls in the column
 	MOST_FREQUENT_VALUE_THRESHOLD = 60 // percentage of most frequent value in the column
 )
+
+const VECTOR_EXTENSION = "vector"
+
+var vectorIndexAccessMethods = []string{queryparser.HNSW_ACCESS_METHOD, queryparser.IVFFLAT_ACCESS_METHOD}
+
+// pgvector's other hnsw operator classes (halfvec, bit, sparsevec, and L1 distance) do not exist in YugabyteDB
+var supportedHnswOperatorClasses = []string{"vector_l2_ops", "vector_ip_ops", "vector_cosine_ops"}
+
+type hnswOptionRange struct {
+	option   string
+	min, max int
+}
+
+// narrower than pgvector's, so an index valid on the source can fail on YugabyteDB
+var hnswOptionRanges = []hnswOptionRange{
+	{option: "m", min: 5, max: 64},
+	{option: "ef_construction", min: 50, max: 1000},
+}
+
+// vectorIndexIssueTypes are reported only for a target that supports the vector extension: on
+// any other target the column types do not exist, and UNSUPPORTED_EXTENSION already covers them.
+var vectorIndexIssueTypes = []string{
+	UNSUPPORTED_IVFFLAT_INDEX_METHOD,
+	HNSW_INDEX_UNSUPPORTED_OPERATOR_CLASS,
+	HNSW_INDEX_OPTION_OUT_OF_RANGE,
+	PARTIAL_VECTOR_INDEX,
+}
