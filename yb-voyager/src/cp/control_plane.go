@@ -82,6 +82,8 @@ type ControlPlane interface {
 
 	// Live export only; sent when streaming starts.
 	ChangesExportStarted(*ChangesExportStartedEvent)
+	// Source exporter only; sent once cutover to target has been processed.
+	ChangesExportCompleted(*ChangesExportCompletedEvent)
 
 	ImportSchemaStarted(*ImportSchemaStartedEvent)
 	ImportSchemaCompleted(*ImportSchemaCompletedEvent)
@@ -99,6 +101,8 @@ type ControlPlane interface {
 
 	// Live import to target only.
 	ChangesImportStarted(*ChangesImportStartedEvent)
+	// Target importer only; sent once cutover to target has been processed.
+	ChangesImportCompleted(*ChangesImportCompletedEvent)
 
 	// Live source export and live import to target only. cmd counts nothing
 	// for them unless WantsCDCEventCounts is true.
@@ -251,6 +255,11 @@ type ChangesExportStartedEvent struct {
 	BaseEvent
 }
 
+// Sent when the source exporter has processed cutover to target.
+type ChangesExportCompletedEvent struct {
+	BaseEvent
+}
+
 type ImportSchemaStartedEvent struct {
 	BaseEvent
 }
@@ -325,6 +334,11 @@ type CDCResourcesEvent struct {
 	BaseEvent
 	ReplicationSlot string
 	Publication     string
+}
+
+// Sent when the target importer has processed cutover to target.
+type ChangesImportCompletedEvent struct {
+	BaseEvent
 }
 
 type MigrationEndedEvent struct {

@@ -308,6 +308,9 @@ func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.F
 func (cp *YugabyteD) ChangesExportStarted(changesExportEvent *controlPlane.ChangesExportStartedEvent) {
 }
 
+func (cp *YugabyteD) ChangesExportCompleted(changesExportEvent *controlPlane.ChangesExportCompletedEvent) {
+}
+
 // yugabyted has no archive changes phase; it never received these events.
 func (cp *YugabyteD) ArchiveChangesStarted(archiveChangesEvent *controlPlane.ArchiveChangesStartedEvent) {
 }
@@ -339,6 +342,9 @@ func (cp *YugabyteD) WantsCDCEventCounts() bool {
 
 // yugabyted never received the source's replication slot and publication names.
 func (cp *YugabyteD) ReportCDCResources(event *controlPlane.CDCResourcesEvent) {
+}
+
+func (cp *YugabyteD) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
 }
 
 func (cp *YugabyteD) UpdateImportedRowCount(

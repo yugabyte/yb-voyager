@@ -174,6 +174,13 @@ var importDataToTargetCmd = &cobra.Command{
 	Run: importDataCmd.Run,
 }
 
+// ErrExit does not drain the control plane's event queue, so wait for the
+// event here; the exit that follows still closes the step as failed.
+func reportChangesImportCompletedBeforeExit() {
+	sendChangesImportCompletedEvent()
+	controlPlane.Finalize()
+}
+
 func handleCutoverAlreadyProcessedForImportData() {
 	//If cutover is already processed by this command and the cutover for the respective flow is completed then exit
 	cutoverAlreadyProcessed := isCutoverAlreadyProcessed(importerRole)
@@ -183,6 +190,7 @@ func handleCutoverAlreadyProcessedForImportData() {
 	switch importerRole {
 	case TARGET_DB_IMPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
+			reportChangesImportCompletedBeforeExit()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case SOURCE_REPLICA_DB_IMPORTER_ROLE:
@@ -1397,6 +1405,7 @@ func postCutoverProcessing(importTableList []sqlname.NameTuple) error {
 		injectCutoverToSourceImporterPostMarkProcessed()
 	}
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
+		sendChangesImportCompletedEvent()
 		injectCutoverToTargetImporterPostMarkProcessed()
 	}
 
@@ -2527,6 +2536,14 @@ func sendChangesImportStartedEvent() {
 	event := cp.ChangesImportStartedEvent{}
 	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
 	controlPlane.ChangesImportStarted(&event)
+}
+
+// Sent after cutover to target is processed, and again when a resumed import
+// finds it already processed, which repairs a first write that was lost.
+func sendChangesImportCompletedEvent() {
+	event := cp.ChangesImportCompletedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
+	controlPlane.ChangesImportCompleted(&event)
 }
 
 // createInitialImportDataTableMetrics sets table-scope metrics (totals, expected

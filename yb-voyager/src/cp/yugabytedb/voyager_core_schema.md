@@ -87,7 +87,10 @@ entries:
 - `--export-type changes-only` writes only `data.changes_export_started`.
 - A resumed export (no `--start-clean`) is already streaming. It re-writes
   `data.changes_export_started`, which is already true.
-- `data.changes_exported` is not written yet.
+- `data.changes_exported` is written when cutover to target is processed:
+  after the replication slot and publication are dropped and the source
+  exporter has marked cutover processed. A re-run that finds cutover already
+  processed re-sends it, which is a no-op when it is already true.
 - Only the source exporter writes these; `export data from target` does not.
 
 A live `import data` (`--export-type snapshot-and-changes`) writes these
@@ -101,7 +104,10 @@ entries:
 - A resumed import (no `--start-clean`) whose snapshot is already loaded
   writes no snapshot entries. It re-writes `data.changes_import_started`, which
   is already true.
-- `data.changes_imported` is not written yet.
+- `data.changes_imported` is written when cutover to target is processed:
+  after post-cutover processing and the target importer's own mark. A re-run
+  that finds cutover already processed re-sends it, which is a no-op when it is
+  already true.
 - Only the target importer writes these; `import data to source` and
   `import data to source-replica` do not.
 
