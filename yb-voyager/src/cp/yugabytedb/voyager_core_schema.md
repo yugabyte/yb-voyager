@@ -67,8 +67,8 @@ when it completes:
 | export schema | `schema.export_started` | `schema.exported` |
 | analyze-schema | `schema.analysis_started` | `schema.analyzed` |
 | import schema | `schema.import_started` | `schema.imported` |
-| export data | `data.export_started` | `data.exported` |
-| import data | `data.import_started` | `data.imported` |
+| export data | `data.snapshot_export_started` | `data.snapshot_exported` |
+| import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and

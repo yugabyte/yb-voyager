@@ -247,9 +247,9 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"ASSESS MIGRATION", `{"PayloadVersion":"1.8"}`, "assessment.started", "assessment.completed"},
 			{"EXPORT SCHEMA", "", "schema.export_started", "schema.exported"},
 			{"ANALYZE SCHEMA", `{}`, "schema.analysis_started", "schema.analyzed"},
-			{"EXPORT DATA", "", "data.export_started", "data.exported"},
+			{"EXPORT DATA", "", "data.snapshot_export_started", "data.snapshot_exported"},
 			{"IMPORT SCHEMA", "", "schema.import_started", "schema.imported"},
-			{"IMPORT DATA", "", "data.import_started", "data.imported"},
+			{"IMPORT DATA", "", "data.snapshot_import_started", "data.snapshot_imported"},
 			{"FINALIZE SCHEMA", "", "schema.finalize_started", "schema.finalized"},
 		} {
 			phaseUUID := uuid.New()
