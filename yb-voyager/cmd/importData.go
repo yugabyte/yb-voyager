@@ -2533,7 +2533,8 @@ func liveImportHasNoSnapshotToImport(importType string, startClean bool, tasks [
 	return true
 }
 
-// Sent each time a live import to target starts streaming, including on resume.
+// Sent each time a live import to target starts streaming, a resume included, so
+// a resume restores data.changes_import_started if the first run's write was lost.
 func sendChangesImportStartedEvent() {
 	event := cp.ChangesImportStartedEvent{}
 	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
