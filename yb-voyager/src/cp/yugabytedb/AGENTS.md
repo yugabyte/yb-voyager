@@ -94,11 +94,12 @@ Full design: `design-specs/cp-step-claiming.md`.
   pg_dump snapshot (PostgreSQL) writes snapshot entries and `source`/`export`
   rows; a Debezium snapshot (non-PostgreSQL sources) writes neither. A `--start-clean`
   re-run leaves `data.changes_export_started` true during its new snapshot.
-  A live `import data` to target writes the snapshot entries and
-  `data.changes_import_started`, but not `data.changes_imported`; a
-  `--start-clean` re-run leaves `data.changes_import_started` true during its
-  new snapshot. A changes-only import still writes `data.snapshot_imported`
-  when it ends. `target`/`import` is the only other stream written; the
+  A live `import data` to target writes the snapshot entries around the
+  snapshot load and `data.changes_import_started`, but not
+  `data.changes_imported`; a `--start-clean` re-run leaves
+  `data.changes_import_started` true during its new snapshot. A resume after
+  the snapshot finished and a changes-only import write no snapshot entries.
+  `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration
   column. Both streams also get the `cdc_*` counts.
 - **CDC counts can lag or be lost.** An unchanged count is not re-sent, so a
