@@ -45,16 +45,11 @@ func TestChangesImportStartedEvent(t *testing.T) {
 	controlPlane = recorder
 	migrationUUID = uuid.New()
 
-	sendChangesImportStartedEvent(true)
-	sendChangesImportStartedEvent(false)
+	sendChangesImportStartedEvent()
 
-	assert.Len(t, recorder.events, 2)
-	assert.True(t, recorder.events[0].SnapshotImported)
-	assert.False(t, recorder.events[1].SnapshotImported)
-	for _, event := range recorder.events {
-		assert.Equal(t, "IMPORT CHANGES", event.EventType)
-		assert.Equal(t, migrationUUID, event.MigrationUUID)
-	}
+	assert.Len(t, recorder.events, 1)
+	assert.Equal(t, "IMPORT CHANGES", recorder.events[0].EventType)
+	assert.Equal(t, migrationUUID, recorder.events[0].MigrationUUID)
 }
 
 func TestLiveImportHasNoSnapshotToImport(t *testing.T) {
@@ -87,6 +82,28 @@ func TestLiveImportHasNoSnapshotToImport(t *testing.T) {
 		{"offline resumed after the snapshot", SNAPSHOT_ONLY, false, tasks, allDone, false},
 	} {
 		got := liveImportHasNoSnapshotToImport(tc.importType, tc.startClean, tc.tasks, tc.fileImportState)
+		assert.Equal(t, tc.want, got, tc.name)
+	}
+}
+
+func TestSnapshotImportEventsAreSent(t *testing.T) {
+	tasks := []*ImportFileTask{{FilePath: "a"}}
+	state := func(s FileImportState) func(string, sqlname.NameTuple) (FileImportState, error) {
+		return func(string, sqlname.NameTuple) (FileImportState, error) { return s, nil }
+	}
+	for _, tc := range []struct {
+		name, importType string
+		fileState        FileImportState
+		want             bool
+	}{
+		{"live first run", SNAPSHOT_AND_CHANGES, FILE_IMPORT_NOT_STARTED, true},
+		{"live resumed mid-snapshot", SNAPSHOT_AND_CHANGES, FILE_IMPORT_IN_PROGRESS, true},
+		{"live resumed after the snapshot", SNAPSHOT_AND_CHANGES, FILE_IMPORT_COMPLETED, false},
+		{"live changes only", CHANGES_ONLY, FILE_IMPORT_NOT_STARTED, false},
+		{"offline", SNAPSHOT_ONLY, FILE_IMPORT_NOT_STARTED, true},
+		{"offline resumed after the snapshot", SNAPSHOT_ONLY, FILE_IMPORT_COMPLETED, true},
+	} {
+		got := snapshotImportEventsAreSent(tc.importType, false, tasks, state(tc.fileState))
 		assert.Equal(t, tc.want, got, tc.name)
 	}
 }

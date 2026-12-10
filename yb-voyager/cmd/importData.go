@@ -313,8 +313,10 @@ func importDataCommandFn(cmd *cobra.Command, args []string) {
 
 func sendImportDataPayloadToCallhomeAndControlPlane() {
 	//send callhome / control plane payload before starting export data from target
-	importDataCompletedEvent := createSnapshotImportCompletedEvent()
-	controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
+	if !changeStreamingIsEnabled(importType) {
+		importDataCompletedEvent := createSnapshotImportCompletedEvent()
+		controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
+	}
 	packAndSendImportDataToTargetPayload(COMPLETE, nil)
 }
 
@@ -1226,10 +1228,11 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 		utils.ErrExit("Failed to initialize error policy and error handler: %w", err)
 	}
 
-	if importerRole == TARGET_DB_IMPORTER_ROLE {
+	// Decided before the snapshot import changes the file states it reads.
+	sendSnapshotEvents := importerRole == TARGET_DB_IMPORTER_ROLE &&
+		snapshotImportEventsAreSent(importType, bool(startClean), importFileTasks, NewImportDataState(exportDir).GetFileImportState)
+	if sendSnapshotEvents {
 		importDataStartEvent := createSnapshotImportStartedEvent()
-		importDataStartEvent.NoSnapshotToImport = liveImportHasNoSnapshotToImport(importType, bool(startClean), importFileTasks,
-			NewImportDataState(exportDir).GetFileImportState)
 		controlPlane.SnapshotImportStarted(&importDataStartEvent)
 	}
 	err = updateTargetConfInMigrationStatus()
@@ -1312,6 +1315,10 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 			utils.ErrExit("failed to import snapshot data: %w", err)
 		}
 		utils.PrintAndLogf("snapshot data import complete\n\n")
+		if sendSnapshotEvents && changeStreamingIsEnabled(importType) {
+			importDataCompletedEvent := createSnapshotImportCompletedEvent()
+			controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
+		}
 	}
 
 	if changeStreamingIsEnabled(importType) {
@@ -2481,6 +2488,13 @@ func createSnapshotImportCompletedEvent() cp.SnapshotImportCompletedEvent {
 	return result
 }
 
+// A live target import that has no snapshot to import this run sends no
+// snapshot events. Every other import sends them.
+func snapshotImportEventsAreSent(importType string, startClean bool, tasks []*ImportFileTask,
+	fileImportState func(filePath string, tableNameTup sqlname.NameTuple) (FileImportState, error)) bool {
+	return !liveImportHasNoSnapshotToImport(importType, startClean, tasks, fileImportState)
+}
+
 // Without --start-clean, a live import whose every task is already completed
 // imports no snapshot: importSnapshotData classifies the tasks the same way and
 // finds nothing left to import. Errors and offline imports report as before.
@@ -2508,11 +2522,9 @@ func liveImportHasNoSnapshotToImport(importType string, startClean bool, tasks [
 	return true
 }
 
-// Sent each time a live import to target starts streaming, including on resume:
-// the entries it sets are already true then, and re-setting them restores any
-// write a crash lost.
-func sendChangesImportStartedEvent(snapshotImported bool) {
-	event := cp.ChangesImportStartedEvent{SnapshotImported: snapshotImported}
+// Sent each time a live import to target starts streaming, including on resume.
+func sendChangesImportStartedEvent() {
+	event := cp.ChangesImportStartedEvent{}
 	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
 	controlPlane.ChangesImportStarted(&event)
 }

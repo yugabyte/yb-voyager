@@ -292,9 +292,6 @@ type ArchiveChangesCompletedEvent struct {
 
 type SnapshotImportStartedEvent struct {
 	BaseEvent
-	// A live import that imports no snapshot this run: changes-only, or resumed
-	// after its snapshot finished.
-	NoSnapshotToImport bool
 }
 
 type UpdateImportedRowCountEvent struct {
@@ -308,9 +305,6 @@ type SnapshotImportCompletedEvent struct {
 // Sent when a live import starts streaming changes.
 type ChangesImportStartedEvent struct {
 	BaseEvent
-	// The import loaded a snapshot before streaming, so the snapshot is
-	// recorded as imported in the same write.
-	SnapshotImported bool
 }
 
 // One table's CDC event counts, cumulative over the migration. EventType is

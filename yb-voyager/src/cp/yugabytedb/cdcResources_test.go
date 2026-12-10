@@ -49,7 +49,7 @@ func TestReportCDCResourcesQueuesAMetadataOnlyEvent(t *testing.T) {
 	ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 1)}
 	id := uuid.New()
 	ydb.ReportCDCResources(&controlPlane.CDCResourcesEvent{
-		BaseEvent:       controlPlane.BaseEvent{MigrationUUID: id, DBType: "postgresql"},
+		BaseEvent:       controlPlane.BaseEvent{EventType: CDC_RESOURCES_EVENT_TYPE, MigrationUUID: id, DBType: "postgresql"},
 		ReplicationSlot: "s", Publication: "p",
 	})
 	ev := <-ydb.eventChan
