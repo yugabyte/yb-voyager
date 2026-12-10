@@ -143,13 +143,15 @@ func (cp *YugabyteDB) cdcCountsPublisher() {
 
 func (cp *YugabyteDB) createAndSendEvent(event *controlPlane.BaseEvent, status string, payload string) {
 
-	migrationEvent := MigrationEvent{
+	cp.publishMigrationEvent(MigrationEvent{
 		MigrationUUID: event.MigrationUUID,
 		EventType:     event.EventType,
 		Payload:       payload,
 		Status:        status,
-	}
+	})
+}
 
+func (cp *YugabyteDB) publishMigrationEvent(migrationEvent MigrationEvent) {
 	// Add before the send: the publisher may call Done as soon as it receives.
 	cp.waitGroup.Add(1)
 	select {
@@ -238,6 +240,20 @@ func (cp *YugabyteDB) ChangesExportCompleted(changesExportEvent *controlPlane.Ch
 	cp.createAndSendEvent(&changesExportEvent.BaseEvent, STATUS_COMPLETED, "")
 }
 
+// The started entry and the changes done entry are one statement.
+func (cp *YugabyteDB) ExportCutoverProcessingStarted(event *controlPlane.ExportCutoverProcessingStartedEvent) {
+	cp.publishMigrationEvent(MigrationEvent{
+		MigrationUUID:  event.MigrationUUID,
+		EventType:      event.EventType,
+		Status:         STATUS_IN_PROGRESS,
+		CompletesPhase: CHANGES_EXPORT_EVENT_TYPE,
+	})
+}
+
+func (cp *YugabyteDB) ExportCutoverProcessed(event *controlPlane.ExportCutoverProcessedEvent) {
+	cp.createAndSendEvent(&event.BaseEvent, STATUS_COMPLETED, "")
+}
+
 func (cp *YugabyteDB) UpdateExportedRowCount(
 	snapshotExportTablesMetrics []*controlPlane.UpdateExportedRowCountEvent) {
 
@@ -305,6 +321,20 @@ func (cp *YugabyteDB) ChangesImportStarted(changesImportEvent *controlPlane.Chan
 
 func (cp *YugabyteDB) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
 	cp.createAndSendEvent(&changesImportEvent.BaseEvent, STATUS_COMPLETED, "")
+}
+
+// The started entry and the changes done entry are one statement.
+func (cp *YugabyteDB) ImportCutoverProcessingStarted(event *controlPlane.ImportCutoverProcessingStartedEvent) {
+	cp.publishMigrationEvent(MigrationEvent{
+		MigrationUUID:  event.MigrationUUID,
+		EventType:      event.EventType,
+		Status:         STATUS_IN_PROGRESS,
+		CompletesPhase: CHANGES_IMPORT_EVENT_TYPE,
+	})
+}
+
+func (cp *YugabyteDB) ImportCutoverProcessed(event *controlPlane.ImportCutoverProcessedEvent) {
+	cp.createAndSendEvent(&event.BaseEvent, STATUS_COMPLETED, "")
 }
 
 func (cp *YugabyteDB) UpdateImportedRowCount(
@@ -504,6 +534,11 @@ type migrationPhase struct {
 	payloadVersion func(payload string) (string, error)
 }
 
+const (
+	CHANGES_EXPORT_EVENT_TYPE = "EXPORT CHANGES"
+	CHANGES_IMPORT_EVENT_TYPE = "IMPORT CHANGES"
+)
+
 // Keyed by the event type of controlPlane.BaseEvent.
 var migrationPhases = map[string]migrationPhase{
 	"ASSESS MIGRATION": {"assessment.started", "assessment.completed", "assessment", payloadVersionFromDocument},
@@ -517,6 +552,8 @@ var migrationPhases = map[string]migrationPhase{
 	"EXPORT CHANGES":   {"data.changes_export_started", "data.changes_exported", "", nil},
 	"IMPORT CHANGES":   {"data.changes_import_started", "data.changes_imported", "", nil},
 	"END MIGRATION":    {"migration.end_started", "migration.ended", "", nil},
+	"EXPORT CUTOVER":   {"cutover.export_processing_started", "cutover.export_processed", "", nil},
+	"IMPORT CUTOVER":   {"cutover.import_processing_started", "cutover.import_processed", "", nil},
 }
 
 func payloadVersionFromDocument(payload string) (string, error) {
@@ -575,21 +612,22 @@ func (cp *YugabyteDB) sendMigrationEvent(migrationEvent MigrationEvent) error {
 
 	switch migrationEvent.Status {
 	case STATUS_IN_PROGRESS:
-		cmd := fmt.Sprintf(`
-			WITH started AS (
-				INSERT INTO %[1]s (migration_id, name, value%[2]s)
-				VALUES ($1::uuid, $2::text, true%[3]s)
-			)
-			INSERT INTO %[1]s (migration_id, name, value%[2]s)
-			SELECT $1::uuid, $3::text, false%[3]s
-			-- a re-run: unset the done entry if it is currently set. Newest is by
-			-- set_at, since cached sequence blocks mean ids don't follow write order.
-			WHERE (SELECT ms.value FROM %[1]s ms
-			       WHERE ms.migration_id = $1::uuid
-			         AND ms.name = $3::text AND ms.scope = ''
-			       ORDER BY ms.set_at DESC, ms.id DESC LIMIT 1)
-		`, QUALIFIED_MIGRATION_STATE_TABLE_NAME, stampColumn, stampValue(4))
-		return cp.exec(cmd, withStamp(migrationID, phase.startedEntry, phase.doneEntry)...)
+		var completed *migrationPhase
+		if migrationEvent.CompletesPhase != "" {
+			p, ok := migrationPhases[migrationEvent.CompletesPhase]
+			if !ok {
+				return goerrors.Errorf("%s completes unknown migration event type %q", migrationEvent.EventType, migrationEvent.CompletesPhase)
+			}
+			completed = &p
+		}
+		cmd, args := phaseStartedStatement(migrationID, phase, completed, stepExecutionID)
+		err := cp.exec(cmd, args...)
+		if err != nil && completed != nil {
+			if own := cp.stepExecutionOwningDoneEvent(migrationEvent.CompletesPhase); own != nil {
+				own.recordDoneErr(err)
+			}
+		}
+		return err
 
 	case STATUS_COMPLETED:
 		err := cp.sendPhaseDone(migrationEvent, phase, migrationID, stampColumn, stampValue, withStamp)
@@ -629,6 +667,43 @@ func metadataDocumentStatement(migrationID, kind, payload, payloadVersion string
 		INSERT INTO %s (migration_id, kind, payload, payload_version%s)
 		VALUES ($1::uuid, $2::text, $3::jsonb, $4::text%s)
 	`, QUALIFIED_METADATA_TABLE_NAME, stampColumn, stampValue)
+	return cmd, args
+}
+
+// phaseStartedStatement sets phase's started entry and unsets its done entry if
+// it is currently set (a re-run). With completed, it also sets that phase's done
+// entry, so both are recorded or neither is.
+func phaseStartedStatement(migrationID string, phase migrationPhase, completed *migrationPhase, stepExecutionID *int64) (string, []any) {
+	args := []any{migrationID, phase.startedEntry, phase.doneEntry}
+	completedCTE := ""
+	if completed != nil {
+		args = append(args, completed.doneEntry)
+		completedCTE = `completed AS (
+				INSERT INTO %[1]s (migration_id, name, value%[2]s)
+				VALUES ($1::uuid, $4::text, true%[3]s)
+			),
+			`
+	}
+	var stampColumn, stampValue string
+	if stepExecutionID != nil {
+		args = append(args, *stepExecutionID)
+		stampColumn = ", " + STEP_EXECUTION_ID_COLUMN
+		stampValue = fmt.Sprintf(", $%d::bigint", len(args))
+	}
+	cmd := fmt.Sprintf(`
+			WITH `+completedCTE+`started AS (
+				INSERT INTO %[1]s (migration_id, name, value%[2]s)
+				VALUES ($1::uuid, $2::text, true%[3]s)
+			)
+			INSERT INTO %[1]s (migration_id, name, value%[2]s)
+			SELECT $1::uuid, $3::text, false%[3]s
+			-- a re-run: unset the done entry if it is currently set. Newest is by
+			-- set_at, since cached sequence blocks mean ids don't follow write order.
+			WHERE (SELECT ms.value FROM %[1]s ms
+			       WHERE ms.migration_id = $1::uuid
+			         AND ms.name = $3::text AND ms.scope = ''
+			       ORDER BY ms.set_at DESC, ms.id DESC LIMIT 1)
+		`, QUALIFIED_MIGRATION_STATE_TABLE_NAME, stampColumn, stampValue)
 	return cmd, args
 }
 

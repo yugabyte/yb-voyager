@@ -30,6 +30,9 @@ type MigrationEvent struct {
 	EventType     string    `json:"event_type"`
 	Payload       string    `json:"payload"`
 	Status        string    `json:"status"`
+	// With STATUS_IN_PROGRESS: the event type of a phase whose done entry is
+	// written in the same statement as this phase's started entry.
+	CompletesPhase string `json:"completes_phase,omitempty"`
 }
 
 type TableProgress struct {

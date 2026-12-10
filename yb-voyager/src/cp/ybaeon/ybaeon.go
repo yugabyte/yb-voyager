@@ -439,6 +439,12 @@ func (ybaeon *YBAeon) ChangesExportStarted(event *controlPlane.ChangesExportStar
 func (ybaeon *YBAeon) ChangesExportCompleted(event *controlPlane.ChangesExportCompletedEvent) {
 }
 
+func (ybaeon *YBAeon) ExportCutoverProcessingStarted(event *controlPlane.ExportCutoverProcessingStartedEvent) {
+}
+
+func (ybaeon *YBAeon) ExportCutoverProcessed(event *controlPlane.ExportCutoverProcessedEvent) {
+}
+
 // ybaeon has no archive changes phase; it never received these events.
 func (ybaeon *YBAeon) ArchiveChangesStarted(event *controlPlane.ArchiveChangesStartedEvent) {
 }
@@ -473,6 +479,12 @@ func (ybaeon *YBAeon) ReportCDCResources(event *controlPlane.CDCResourcesEvent) 
 }
 
 func (ybaeon *YBAeon) ChangesImportCompleted(event *controlPlane.ChangesImportCompletedEvent) {
+}
+
+func (ybaeon *YBAeon) ImportCutoverProcessingStarted(event *controlPlane.ImportCutoverProcessingStartedEvent) {
+}
+
+func (ybaeon *YBAeon) ImportCutoverProcessed(event *controlPlane.ImportCutoverProcessedEvent) {
 }
 
 func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImportedRowCountEvent) {

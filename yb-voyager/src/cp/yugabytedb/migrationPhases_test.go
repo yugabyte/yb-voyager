@@ -18,9 +18,14 @@ limitations under the License.
 package yugabytedb
 
 import (
+	"fmt"
+	"regexp"
+	"strconv"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	controlPlane "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 )
@@ -62,4 +67,81 @@ func TestEndMigrationPhase(t *testing.T) {
 	assert.Equal(t, "migration.ended", phase.doneEntry)
 	assert.Equal(t, "", phase.metadataKind)
 	assert.Equal(t, controlPlane.STEP_END_MIGRATION, stepForEventType["END MIGRATION"])
+}
+
+func TestCutoverPhases(t *testing.T) {
+	export := migrationPhases["EXPORT CUTOVER"]
+	assert.Equal(t, "cutover.export_processing_started", export.startedEntry)
+	assert.Equal(t, "cutover.export_processed", export.doneEntry)
+	assert.Equal(t, "", export.metadataKind)
+	assert.Equal(t, controlPlane.STEP_EXPORT_DATA_FROM_SOURCE, stepForEventType["EXPORT CUTOVER"])
+
+	imp := migrationPhases["IMPORT CUTOVER"]
+	assert.Equal(t, "cutover.import_processing_started", imp.startedEntry)
+	assert.Equal(t, "cutover.import_processed", imp.doneEntry)
+	assert.Equal(t, "", imp.metadataKind)
+	assert.Equal(t, controlPlane.STEP_IMPORT_DATA_TO_TARGET, stepForEventType["IMPORT CUTOVER"])
+}
+
+func TestCutoverProcessingStartedCompletesTheChangesPhase(t *testing.T) {
+	id := uuid.New()
+	ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 2)}
+	ydb.ExportCutoverProcessingStarted(&controlPlane.ExportCutoverProcessingStartedEvent{
+		BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CUTOVER", MigrationUUID: id}})
+	ydb.ImportCutoverProcessingStarted(&controlPlane.ImportCutoverProcessingStartedEvent{
+		BaseEvent: controlPlane.BaseEvent{EventType: "IMPORT CUTOVER", MigrationUUID: id}})
+	exportEvent := <-ydb.eventChan
+	importEvent := <-ydb.eventChan
+	ydb.waitGroup.Done()
+	ydb.waitGroup.Done()
+	assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "EXPORT CUTOVER", Status: STATUS_IN_PROGRESS, CompletesPhase: "EXPORT CHANGES"}, exportEvent)
+	assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "IMPORT CUTOVER", Status: STATUS_IN_PROGRESS, CompletesPhase: "IMPORT CHANGES"}, importEvent)
+}
+
+func TestCutoverProcessedCompletesNoPhase(t *testing.T) {
+	id := uuid.New()
+	ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 2)}
+	ydb.ExportCutoverProcessed(&controlPlane.ExportCutoverProcessedEvent{
+		BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CUTOVER", MigrationUUID: id}})
+	ydb.ImportCutoverProcessed(&controlPlane.ImportCutoverProcessedEvent{
+		BaseEvent: controlPlane.BaseEvent{EventType: "IMPORT CUTOVER", MigrationUUID: id}})
+	exportEvent := <-ydb.eventChan
+	importEvent := <-ydb.eventChan
+	ydb.waitGroup.Done()
+	ydb.waitGroup.Done()
+	assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "EXPORT CUTOVER", Status: STATUS_COMPLETED}, exportEvent)
+	assert.Equal(t, MigrationEvent{MigrationUUID: id, EventType: "IMPORT CUTOVER", Status: STATUS_COMPLETED}, importEvent)
+}
+
+func TestPhaseStartedStatementPlaceholders(t *testing.T) {
+	placeholder := regexp.MustCompile(`\$(\d+)`)
+	stepExecutionID := int64(7)
+	changes := migrationPhases["EXPORT CHANGES"]
+	for _, tc := range []struct {
+		completed *migrationPhase
+		stamp     *int64
+	}{{nil, nil}, {nil, &stepExecutionID}, {&changes, nil}, {&changes, &stepExecutionID}} {
+		name := fmt.Sprintf("completed=%t stamped=%t", tc.completed != nil, tc.stamp != nil)
+		cmd, args := phaseStartedStatement("m", migrationPhases["EXPORT CUTOVER"], tc.completed, tc.stamp)
+		highest := 0
+		for _, m := range placeholder.FindAllStringSubmatch(cmd, -1) {
+			n, err := strconv.Atoi(m[1])
+			require.NoError(t, err)
+			highest = max(highest, n)
+		}
+		assert.Equal(t, len(args), highest, name)
+		assert.Equal(t, []any{"m", "cutover.export_processing_started", "cutover.export_processed"}, args[:3], name)
+		if tc.completed != nil {
+			assert.Equal(t, "data.changes_exported", args[3], name)
+			assert.Contains(t, cmd, "completed AS", name)
+		} else {
+			assert.NotContains(t, cmd, "completed AS", name)
+		}
+		if tc.stamp != nil {
+			assert.Equal(t, stepExecutionID, args[len(args)-1], name)
+			assert.Contains(t, cmd, STEP_EXECUTION_ID_COLUMN, name)
+		} else {
+			assert.NotContains(t, cmd, STEP_EXECUTION_ID_COLUMN, name)
+		}
+	}
 }
