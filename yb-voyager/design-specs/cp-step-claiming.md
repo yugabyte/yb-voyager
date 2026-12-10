@@ -99,7 +99,7 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - `initiate cutover to target` claims `initiate-cutover` like any other command (section 5).
 - It writes `cutover.initiate_started` when it starts and `cutover.initiated` once the cutover request is recorded (`CutoverToTargetRequested` set in the migration status record).
 - A refused cutover (a failed pre-check) writes `cutover.initiate_started` without `cutover.initiated`, and the attempt closes failed with the reason.
-- The export and import drains are described in a later revision of this section.
+- There are no drain entries or drain steps. `export data` and `import data` keep their own steps through cutover and report it with `data.changes_exported` and `data.changes_imported` (section 7).
 
 ## 5. Claim
 
@@ -131,7 +131,8 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - Failure (error exit, signal, or any non-success exit): `status='failed'`, `error_message=<error>`, `finished_at=now()`.
 - Every close is guarded by `WHERE id = $id AND status = 'running'`. If it matches 0 rows the attempt was already closed by someone else and Voyager does not overwrite it.
 
-- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.snapshot_exported, data.snapshot_imported, schema.finalized, archive_changes.completed, migration.ended, cutover.initiated) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
+- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.snapshot_exported, data.snapshot_imported, schema.finalized, archive_changes.completed, data.changes_exported, data.changes_imported, migration.ended, cutover.initiated) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
+- `data.changes_exported` belongs to the `export data` step and `data.changes_imported` to the `import data` step. Cutover to target writes them: the source exporter right after it marks cutover processed (slot and publication dropped), the target importer right after post-cutover processing and its own mark. A re-run of either command that finds its cutover already processed re-sends the event before exiting, repairing a lost first write; that run still exits non-zero.
 - If the write of the held step's own done event fails (after retries, or because its payload is invalid), the error is kept. The end-of-command close is then `failed` with "recording the step's completion in the control plane failed: <error>", unless the command itself failed, in which case that error is recorded. The platform therefore does not read a missing done entry as success.
 - If the controller closes the attempt mid-command (a cancel), the heartbeat notices and stops the command (section 6). Voyager does not check the status before writing a done entry.
 - The assessment that `export schema` may run first is a child process (`assess-migration`) that joins the parent's step execution (section 2): its rows are stamped with the parent's id, and it never claims, heartbeats or closes. The parent's heartbeat keeps the lease.
