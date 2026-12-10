@@ -93,6 +93,12 @@ func (cp *NoopControlPlane) ArchiveChangesStarted(archiveChangesEvent *cp.Archiv
 func (cp *NoopControlPlane) ArchiveChangesCompleted(archiveChangesEvent *cp.ArchiveChangesCompletedEvent) {
 }
 
+func (cp *NoopControlPlane) CutoverInitiateStarted(cutoverInitiateEvent *cp.CutoverInitiateStartedEvent) {
+}
+
+func (cp *NoopControlPlane) CutoverInitiated(cutoverInitiatedEvent *cp.CutoverInitiatedEvent) {
+}
+
 func (cp *NoopControlPlane) SnapshotImportStarted(snapshotImportEvent *cp.SnapshotImportStartedEvent) {
 }
 

@@ -100,6 +100,9 @@ type ControlPlane interface {
 	ArchiveChangesStarted(*ArchiveChangesStartedEvent)
 	ArchiveChangesCompleted(*ArchiveChangesCompletedEvent)
 
+	CutoverInitiateStarted(*CutoverInitiateStartedEvent)
+	CutoverInitiated(*CutoverInitiatedEvent)
+
 	SnapshotImportStarted(*SnapshotImportStartedEvent)
 	UpdateImportedRowCount([]*UpdateImportedRowCountEvent)
 	SnapshotImportCompleted(*SnapshotImportCompletedEvent)
@@ -316,6 +319,14 @@ type ArchiveChangesStartedEvent struct {
 }
 
 type ArchiveChangesCompletedEvent struct {
+	BaseEvent
+}
+
+type CutoverInitiateStartedEvent struct {
+	BaseEvent
+}
+
+type CutoverInitiatedEvent struct {
 	BaseEvent
 }
 

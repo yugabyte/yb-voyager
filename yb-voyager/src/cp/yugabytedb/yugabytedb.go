@@ -325,6 +325,14 @@ func (cp *YugabyteDB) ArchiveChangesCompleted(archiveChangesEvent *controlPlane.
 	cp.createAndSendEvent(&archiveChangesEvent.BaseEvent, STATUS_COMPLETED, "")
 }
 
+func (cp *YugabyteDB) CutoverInitiateStarted(cutoverInitiateEvent *controlPlane.CutoverInitiateStartedEvent) {
+	cp.createAndSendEvent(&cutoverInitiateEvent.BaseEvent, STATUS_IN_PROGRESS, "")
+}
+
+func (cp *YugabyteDB) CutoverInitiated(cutoverInitiatedEvent *controlPlane.CutoverInitiatedEvent) {
+	cp.createAndSendEvent(&cutoverInitiatedEvent.BaseEvent, STATUS_COMPLETED, "")
+}
+
 func (cp *YugabyteDB) SnapshotImportStarted(snapshotImportEvent *controlPlane.SnapshotImportStartedEvent) {
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, STATUS_IN_PROGRESS, "")
 }
@@ -570,6 +578,7 @@ var migrationPhases = map[string]migrationPhase{
 	"EXPORT CHANGES":   {"data.changes_export_started", "data.changes_exported", "", nil},
 	"IMPORT CHANGES":   {"data.changes_import_started", "data.changes_imported", "", nil},
 	"END MIGRATION":    {"migration.end_started", "migration.ended", "", nil},
+	"INITIATE CUTOVER": {"cutover.initiate_started", "cutover.initiated", "", nil},
 	"EXPORT CUTOVER":   {"cutover.export_processing_started", "cutover.export_processed", "", nil},
 	"IMPORT CUTOVER":   {"cutover.import_processing_started", "cutover.import_processed", "", nil},
 }

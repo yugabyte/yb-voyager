@@ -87,11 +87,19 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 | finalize-schema-post-data-import | `finalize-schema` |
 | archive changes | `archive-changes` |
 | end migration | `end-migration` |
+| initiate cutover to target | `initiate-cutover` |
 
 - Any other command does not claim, including `export data from target`, `import data to source`, `import data to source-replica` and `import data file`.
 - The step comes from the command path and the already-parsed `--post-snapshot-import` flag only, because the exporter and importer roles are not set yet when the claim runs (section 5).
 - `import schema --post-snapshot-import` is the same code as `finalize-schema-post-data-import`, so it claims `finalize-schema`.
 - It also reports as finalize rather than import schema: its events have event type `FINALIZE SCHEMA` and write `schema.finalize_started` / `schema.finalized`, never `schema.import_started` / `schema.imported` (see `src/cp/yugabytedb/voyager_core_schema.md`). Other control planes still receive these as import schema events.
+
+### Cutover
+
+- `initiate cutover to target` claims `initiate-cutover` like any other command (section 5).
+- It writes `cutover.initiate_started` when it starts and `cutover.initiated` once the cutover request is recorded (`CutoverToTargetRequested` set in the migration status record).
+- A refused cutover (a failed pre-check) writes `cutover.initiate_started` without `cutover.initiated`, and the attempt closes failed with the reason.
+- There are no drain steps. `export data` and `import data` keep their own steps through cutover and report it with `cutover.export_processing_started` → `cutover.export_processed` and `cutover.import_processing_started` → `cutover.import_processed` (section 7).
 
 ## 5. Claim
 
@@ -123,7 +131,7 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - Failure (error exit, signal, or any non-success exit): `status='failed'`, `error_message=<error>`, `finished_at=now()`.
 - Every close is guarded by `WHERE id = $id AND status = 'running'`. If it matches 0 rows the attempt was already closed by someone else and Voyager does not overwrite it.
 
-- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.snapshot_exported, data.snapshot_imported, schema.finalized, archive_changes.completed, data.changes_exported, data.changes_imported, cutover.export_processed, cutover.import_processed, migration.ended) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
+- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.snapshot_exported, data.snapshot_imported, schema.finalized, archive_changes.completed, data.changes_exported, data.changes_imported, cutover.export_processed, cutover.import_processed, migration.ended, cutover.initiated) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
 - Cutover to target writes two entry pairs per command, under the step execution the command already holds (no new step is claimed). The source exporter belongs to `export data` and the target importer to `import data`:
   - `cutover.export_processing_started` / `cutover.export_processed` (source exporter) and `cutover.import_processing_started` / `cutover.import_processed` (target importer).
   - When the command detects cutover it writes `*_processing_started` and the command's `data.changes_exported` / `data.changes_imported` entry in one statement; that statement also unsets `*_processed` if it is currently true. A failed write of that statement is a failed done-event write for the step (the `data.changes_*` entry is the done event).

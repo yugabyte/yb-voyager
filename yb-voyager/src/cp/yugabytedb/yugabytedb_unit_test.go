@@ -400,3 +400,11 @@ func TestProgressWritesAreRefusedWithoutAHeldStepExecution(t *testing.T) {
 	require.NoError(t, err)
 	assert.Nil(t, id)
 }
+
+func TestInitiateCutoverPhase(t *testing.T) {
+	phase := migrationPhases["INITIATE CUTOVER"]
+	assert.Equal(t, "cutover.initiate_started", phase.startedEntry)
+	assert.Equal(t, "cutover.initiated", phase.doneEntry)
+	assert.Equal(t, "", phase.metadataKind)
+	assert.Equal(t, controlPlane.STEP_INITIATE_CUTOVER, stepForEventType["INITIATE CUTOVER"])
+}
