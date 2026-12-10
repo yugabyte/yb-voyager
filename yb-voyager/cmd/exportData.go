@@ -3255,3 +3255,16 @@ func copyExcludedColumnsToNextIteration(currentMetaDB *metadb.MetaDB, nextIterat
 	}
 	return nil
 }
+
+// Tells the control plane which replication slot and publication a live
+// source export created on the source, so they can be shown and cleaned up.
+// Only the source exporter of a PostgreSQL migration creates them under these
+// names. Sent on a resume too, with the names the first run stored.
+func reportCDCResources(role, dbType, slot, publication string) {
+	if role != SOURCE_DB_EXPORTER_ROLE || dbType != POSTGRESQL {
+		return
+	}
+	event := cp.CDCResourcesEvent{ReplicationSlot: slot, Publication: publication}
+	initBaseSourceEvent(&event.BaseEvent, "CDC RESOURCES")
+	controlPlane.ReportCDCResources(&event)
+}
