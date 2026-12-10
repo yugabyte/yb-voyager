@@ -54,6 +54,23 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **Offline commands only.** Live, fall-back and fall-forward are not
   supported under `VOYAGER_OPERATION_ID` (see Known gaps).
 
+## Scenario tests and the timeline script
+
+- `controlPlaneScenarios_test.go` drives each command's lifecycle only
+  through `cp.ControlPlane` and asserts what lands in `voyager_core`. Each
+  scenario logs its migration's timeline. Needs Docker:
+
+  ```bash
+  go test -v -count=1 -tags integration -run TestControlPlaneScenarios ./src/cp/yugabytedb/
+  ```
+
+- `scripts/cp-timeline.sh` prints the same timeline for any migration
+  (`timeline.sql`). Needs `psql` and the step claiming tables:
+
+  ```bash
+  scripts/cp-timeline.sh 'postgresql://yugabyte@host:5433/db' latest   # or a migration uuid
+  ```
+
 ## Known gaps
 
 - **A failed `end migration` leaves `migration.end_started` as the newest
