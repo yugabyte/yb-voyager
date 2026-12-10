@@ -139,6 +139,7 @@ class YBAClient:
         if bool(username) != bool(password):
             raise RuntimeError("YBA_USERNAME and YBA_PASSWORD must be set together")
         if username:
+            print("YBA auth: username/password login", file=sys.stderr)
             client = cls(url, universe_uuid, username=username, password=password)
             client._login()
             return client
