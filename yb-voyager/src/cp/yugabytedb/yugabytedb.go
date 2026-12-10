@@ -386,6 +386,15 @@ func (cp *YugabyteDB) WantsCDCEventCounts() bool {
 	return true
 }
 
+func (cp *YugabyteDB) ReportCDCResources(event *controlPlane.CDCResourcesEvent) {
+	payload, err := cdcResourcesPayload(event)
+	if err != nil {
+		log.Errorf("CDC resources not sent to the yugabytedb control plane: %v", err)
+		return
+	}
+	cp.createAndSendEvent(&event.BaseEvent, STATUS_COMPLETED, payload)
+}
+
 func (cp *YugabyteDB) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventCountsEvent) {
 	cp.Mutex.Lock()
 	defer cp.Mutex.Unlock()
@@ -522,6 +531,12 @@ const STATUS_COMPLETED = "COMPLETED"
 // format is versioned here. Bump it when utils.SchemaReport changes shape.
 const SCHEMA_ANALYSIS_PAYLOAD_VERSION = "1.0"
 
+// Not a phase: it writes only a metadata document. Bump the version when
+// CDCResourcesPayload changes shape.
+const CDC_RESOURCES_EVENT_TYPE = "CDC RESOURCES"
+const CDC_RESOURCES_METADATA_KIND = "cdc_resources"
+const CDC_RESOURCES_PAYLOAD_VERSION = "1.0"
+
 // migrationPhase is what one voyager command reports: the migration_state
 // entries set when it starts and completes and, when it produces a document,
 // that document's metadata kind and how to find its version.
@@ -572,6 +587,9 @@ func schemaAnalysisPayloadVersion(string) (string, error) {
 }
 
 func (cp *YugabyteDB) sendMigrationEvent(migrationEvent MigrationEvent) error {
+	if migrationEvent.EventType == CDC_RESOURCES_EVENT_TYPE {
+		return cp.sendCDCResources(migrationEvent)
+	}
 	phase, ok := migrationPhases[migrationEvent.EventType]
 	if !ok {
 		return goerrors.Errorf("unknown migration event type %q", migrationEvent.EventType)
@@ -635,6 +653,33 @@ func (cp *YugabyteDB) sendMigrationEvent(migrationEvent MigrationEvent) error {
 	default:
 		return goerrors.Errorf("unknown migration event status %q", migrationEvent.Status)
 	}
+}
+
+func (cp *YugabyteDB) sendCDCResources(migrationEvent MigrationEvent) error {
+	stepExecutionID := cp.activeStepExecutionID()
+	if stepExecutionID == nil && cp.stepClaimingEnabled() {
+		return goerrors.Errorf("%s not recorded: step claiming is on but no step execution is held", migrationEvent.EventType)
+	}
+	cmd, args := metadataDocumentStatement(migrationEvent.MigrationUUID.String(),
+		CDC_RESOURCES_METADATA_KIND, migrationEvent.Payload, CDC_RESOURCES_PAYLOAD_VERSION, stepExecutionID)
+	return cp.exec(cmd, args...)
+}
+
+// metadataDocumentStatement appends one metadata row, stamped with the step
+// execution when there is one.
+func metadataDocumentStatement(migrationID, kind, payload, payloadVersion string, stepExecutionID *int64) (string, []any) {
+	args := []any{migrationID, kind, payload, payloadVersion}
+	var stampColumn, stampValue string
+	if stepExecutionID != nil {
+		args = append(args, *stepExecutionID)
+		stampColumn = ", " + STEP_EXECUTION_ID_COLUMN
+		stampValue = fmt.Sprintf(", $%d::bigint", len(args))
+	}
+	cmd := fmt.Sprintf(`
+		INSERT INTO %s (migration_id, kind, payload, payload_version%s)
+		VALUES ($1::uuid, $2::text, $3::jsonb, $4::text%s)
+	`, QUALIFIED_METADATA_TABLE_NAME, stampColumn, stampValue)
+	return cmd, args
 }
 
 // phaseStartedStatement sets phase's started entry and unsets its done entry if

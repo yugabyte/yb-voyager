@@ -111,6 +111,10 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **Exported CDC counts survive an export `--start-clean`.** Only tables
   with a change since the restart are re-sent, so a quiet table keeps its
   old `source`/`export` counts and shows a backlog that is not there.
+- **`cdc_resources` is rewritten on each live export start.** A resume
+  appends another row with the same names. The write is not retried past
+  `exec`'s attempts and a failure is only logged; a platform that never sees
+  the document cannot list the slot and publication for cleanup.
 - **Every failed write is retried.** `exec` makes 5 attempts for any error,
   including ones the server will reject each time, reconnecting between
   attempts, with no connect or statement timeout. `Finalize` waits for every

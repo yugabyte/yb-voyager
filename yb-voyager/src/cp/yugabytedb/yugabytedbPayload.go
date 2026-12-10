@@ -16,7 +16,13 @@ limitations under the License.
 package yugabytedb
 
 import (
+	"encoding/json"
+	"errors"
+	"fmt"
+
 	"github.com/google/uuid"
+
+	controlPlane "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 )
 
 type MigrationEvent struct {
@@ -39,6 +45,13 @@ type TableProgress struct {
 	CompletedRowCount int64
 }
 
+// The cdc_resources metadata document. Empty fields are left out.
+type CDCResourcesPayload struct {
+	SourceDBType    string `json:"source_db_type"`
+	ReplicationSlot string `json:"replication_slot,omitempty"`
+	Publication     string `json:"publication,omitempty"`
+}
+
 // One table's cumulative CDC event counts, as written to table_data_progress.
 type TableCDCCounts struct {
 	MigrationUUID uuid.UUID
@@ -48,4 +61,19 @@ type TableCDCCounts struct {
 	Inserts       int64
 	Updates       int64
 	Deletes       int64
+}
+
+func cdcResourcesPayload(event *controlPlane.CDCResourcesEvent) (string, error) {
+	if event.ReplicationSlot == "" && event.Publication == "" {
+		return "", errors.New("no replication slot or publication name")
+	}
+	b, err := json.Marshal(CDCResourcesPayload{
+		SourceDBType:    event.DBType,
+		ReplicationSlot: event.ReplicationSlot,
+		Publication:     event.Publication,
+	})
+	if err != nil {
+		return "", fmt.Errorf("marshal: %w", err)
+	}
+	return string(b), nil
 }

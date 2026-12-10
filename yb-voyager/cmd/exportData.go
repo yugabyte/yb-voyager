@@ -1073,6 +1073,8 @@ func initPGLiveMigrationAndExportSnapshotIfRequired(ctx context.Context, cancel 
 		utils.ErrExit("get migration status record: %w", err)
 	}
 
+	reportCDCResources(exporterRole, source.DBType, msr.PGReplicationSlotName, msr.PGPublicationName)
+
 	isActive, err := checkIfReplicationSlotIsActive(msr.PGReplicationSlotName)
 	if err != nil {
 		utils.ErrExit("error checking if replication slot is active: %w", err)
@@ -3252,4 +3254,17 @@ func copyExcludedColumnsToNextIteration(currentMetaDB *metadb.MetaDB, nextIterat
 		return fmt.Errorf("copy target exporter's excluded columns to next iteration: %w", err)
 	}
 	return nil
+}
+
+// Tells the control plane which replication slot and publication a live
+// source export created on the source, so they can be shown and cleaned up.
+// Only the source exporter of a PostgreSQL migration creates them under these
+// names. Sent on a resume too, with the names the first run stored.
+func reportCDCResources(role, dbType, slot, publication string) {
+	if role != SOURCE_DB_EXPORTER_ROLE || dbType != POSTGRESQL {
+		return
+	}
+	event := cp.CDCResourcesEvent{ReplicationSlot: slot, Publication: publication}
+	initBaseSourceEvent(&event.BaseEvent, "CDC RESOURCES")
+	controlPlane.ReportCDCResources(&event)
 }

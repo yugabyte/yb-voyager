@@ -211,6 +211,16 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 	})
 	flush()
 
+	// a resume re-sends the same names
+	resourcesUUID := uuid.New()
+	for i := 0; i < 2; i++ {
+		controlPlane.ReportCDCResources(&cp.CDCResourcesEvent{
+			BaseEvent:       cp.BaseEvent{EventType: CDC_RESOURCES_EVENT_TYPE, MigrationUUID: resourcesUUID, DBType: "postgresql"},
+			ReplicationSlot: "voyager_slot", Publication: "voyager_dbz_publication",
+		})
+	}
+	flush()
+
 	// Events the control plane cannot map are rejected whole: nothing is
 	// written for them, under a migration id of their own.
 	rejectedUUID := uuid.New()
@@ -547,6 +557,28 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"assessment", "1.8", "LOW"},
 			{"schema_analysis", SCHEMA_ANALYSIS_PAYLOAD_VERSION, ""},
 		}, got)
+	})
+
+	t.Run("metadata cdc_resources", func(t *testing.T) {
+		rows, err := db.Query(`SELECT kind, payload_version, payload::text
+			FROM voyager_core.metadata WHERE migration_id = $1 ORDER BY generated_at, id`, resourcesUUID)
+		require.NoError(t, err)
+		defer rows.Close()
+		var kinds, versions, payloads []string
+		for rows.Next() {
+			var kind, version, payload string
+			require.NoError(t, rows.Scan(&kind, &version, &payload))
+			kinds, versions, payloads = append(kinds, kind), append(versions, version), append(payloads, payload)
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []string{"cdc_resources", "cdc_resources"}, kinds)
+		assert.Equal(t, []string{CDC_RESOURCES_PAYLOAD_VERSION, CDC_RESOURCES_PAYLOAD_VERSION}, versions)
+		for _, payload := range payloads {
+			assert.JSONEq(t, `{"source_db_type":"postgresql","replication_slot":"voyager_slot","publication":"voyager_dbz_publication"}`, payload)
+		}
+		var states int
+		require.NoError(t, db.QueryRow(`SELECT count(*) FROM voyager_core.migration_state WHERE migration_id = $1`, resourcesUUID).Scan(&states))
+		assert.Zero(t, states, "a metadata-only document sets no state entry")
 	})
 
 	t.Run("table_data_progress", func(t *testing.T) {
