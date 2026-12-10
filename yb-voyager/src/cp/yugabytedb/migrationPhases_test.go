@@ -153,3 +153,38 @@ func TestPhaseStartedStatementPlaceholders(t *testing.T) {
 		}
 	}
 }
+
+func TestADroppedDoneEventFailsItsStep(t *testing.T) {
+	id := uuid.New()
+	for _, tc := range []struct {
+		name     string
+		send     func(ydb *YugabyteDB)
+		recorded bool
+	}{
+		{"done event of the held step", func(ydb *YugabyteDB) {
+			ydb.CutoverExportProcessed(&controlPlane.CutoverExportProcessedEvent{
+				BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CUTOVER", MigrationUUID: id}})
+		}, true},
+		{"started event that completes the held step's phase", func(ydb *YugabyteDB) {
+			ydb.CutoverExportProcessingStarted(&controlPlane.CutoverExportProcessingStartedEvent{
+				BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CUTOVER", MigrationUUID: id}})
+		}, true},
+		{"plain started event", func(ydb *YugabyteDB) {
+			ydb.ChangesExportStarted(&controlPlane.ChangesExportStartedEvent{
+				BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CHANGES", MigrationUUID: id}})
+		}, false},
+		{"done event of another step", func(ydb *YugabyteDB) {
+			ydb.CutoverImportProcessed(&controlPlane.CutoverImportProcessedEvent{
+				BaseEvent: controlPlane.BaseEvent{EventType: "IMPORT CUTOVER", MigrationUUID: id}})
+		}, false},
+	} {
+		held := &stepExecution{step: controlPlane.STEP_EXPORT_DATA_FROM_SOURCE}
+		ydb := &YugabyteDB{eventChan: make(chan MigrationEvent), stepExecution: held}
+		tc.send(ydb)
+		if tc.recorded {
+			assert.ErrorContains(t, held.doneErr, "event queue is full", tc.name)
+		} else {
+			assert.NoError(t, held.doneErr, tc.name)
+		}
+	}
+}
