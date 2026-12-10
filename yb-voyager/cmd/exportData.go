@@ -168,7 +168,7 @@ func handleCutoverAlreadyProcessedForExportData() {
 	switch exporterRole {
 	case SOURCE_DB_EXPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
-			reportChangesExportCompletedBeforeExit()
+			resendExportCutoverDoneEntries()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case TARGET_DB_EXPORTER_FF_ROLE:
@@ -187,11 +187,10 @@ func handleCutoverAlreadyProcessedForExportData() {
 	startFurtherCommandsAfterCurrentExportData()
 }
 
-// ErrExit does not drain the control plane's event queue, so wait for the
-// events here; the exit that follows still closes the step as failed. Only the
-// done entries are re-sent: the processing-started event would unset
-// cutover.export_processed.
-func reportChangesExportCompletedBeforeExit() {
+// The previous run processed cutover but its done entries may not have been
+// written. Re-send them before exiting. Finalize waits for them, since ErrExit
+// exits without sending queued events.
+func resendExportCutoverDoneEntries() {
 	sendChangesExportCompletedEvent()
 	sendExportCutoverProcessedEvent()
 	controlPlane.Finalize()

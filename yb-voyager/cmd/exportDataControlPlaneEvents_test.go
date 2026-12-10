@@ -77,7 +77,7 @@ func TestReportChangesExportCompletedBeforeExitResendsOnlyTheDoneEntries(t *test
 	controlPlane = recorder
 	migrationUUID = uuid.New()
 
-	reportChangesExportCompletedBeforeExit()
+	resendExportCutoverDoneEntries()
 
 	assert.Equal(t, []string{"changes completed", "cutover processed"}, recorder.kinds)
 }
