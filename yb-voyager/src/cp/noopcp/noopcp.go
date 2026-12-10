@@ -81,10 +81,10 @@ func (cp *NoopControlPlane) ChangesExportStarted(changesExportEvent *cp.ChangesE
 func (cp *NoopControlPlane) ChangesExportCompleted(changesExportEvent *cp.ChangesExportCompletedEvent) {
 }
 
-func (cp *NoopControlPlane) ExportCutoverProcessingStarted(event *cp.ExportCutoverProcessingStartedEvent) {
+func (cp *NoopControlPlane) CutoverExportProcessingStarted(event *cp.CutoverExportProcessingStartedEvent) {
 }
 
-func (cp *NoopControlPlane) ExportCutoverProcessed(event *cp.ExportCutoverProcessedEvent) {
+func (cp *NoopControlPlane) CutoverExportProcessed(event *cp.CutoverExportProcessedEvent) {
 }
 
 func (cp *NoopControlPlane) ArchiveChangesStarted(archiveChangesEvent *cp.ArchiveChangesStartedEvent) {
@@ -119,10 +119,10 @@ func (cp *NoopControlPlane) ReportCDCResources(event *cp.CDCResourcesEvent) {
 func (cp *NoopControlPlane) ChangesImportCompleted(changesImportEvent *cp.ChangesImportCompletedEvent) {
 }
 
-func (cp *NoopControlPlane) ImportCutoverProcessingStarted(event *cp.ImportCutoverProcessingStartedEvent) {
+func (cp *NoopControlPlane) CutoverImportProcessingStarted(event *cp.CutoverImportProcessingStartedEvent) {
 }
 
-func (cp *NoopControlPlane) ImportCutoverProcessed(event *cp.ImportCutoverProcessedEvent) {
+func (cp *NoopControlPlane) CutoverImportProcessed(event *cp.CutoverImportProcessedEvent) {
 }
 
 func (cp *NoopControlPlane) MigrationEnded(migrationEndedEvent *cp.MigrationEndedEvent) {

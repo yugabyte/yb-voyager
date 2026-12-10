@@ -311,10 +311,10 @@ func (cp *YugabyteD) ChangesExportStarted(changesExportEvent *controlPlane.Chang
 func (cp *YugabyteD) ChangesExportCompleted(changesExportEvent *controlPlane.ChangesExportCompletedEvent) {
 }
 
-func (cp *YugabyteD) ExportCutoverProcessingStarted(event *controlPlane.ExportCutoverProcessingStartedEvent) {
+func (cp *YugabyteD) CutoverExportProcessingStarted(event *controlPlane.CutoverExportProcessingStartedEvent) {
 }
 
-func (cp *YugabyteD) ExportCutoverProcessed(event *controlPlane.ExportCutoverProcessedEvent) {
+func (cp *YugabyteD) CutoverExportProcessed(event *controlPlane.CutoverExportProcessedEvent) {
 }
 
 // yugabyted has no archive changes phase; it never received these events.
@@ -353,10 +353,10 @@ func (cp *YugabyteD) ReportCDCResources(event *controlPlane.CDCResourcesEvent) {
 func (cp *YugabyteD) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
 }
 
-func (cp *YugabyteD) ImportCutoverProcessingStarted(event *controlPlane.ImportCutoverProcessingStartedEvent) {
+func (cp *YugabyteD) CutoverImportProcessingStarted(event *controlPlane.CutoverImportProcessingStartedEvent) {
 }
 
-func (cp *YugabyteD) ImportCutoverProcessed(event *controlPlane.ImportCutoverProcessedEvent) {
+func (cp *YugabyteD) CutoverImportProcessed(event *controlPlane.CutoverImportProcessedEvent) {
 }
 
 func (cp *YugabyteD) UpdateImportedRowCount(

@@ -78,9 +78,9 @@ func TestCutoverPhases(t *testing.T) {
 func TestCutoverProcessingStartedCompletesTheChangesPhase(t *testing.T) {
 	id := uuid.New()
 	ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 2)}
-	ydb.ExportCutoverProcessingStarted(&controlPlane.ExportCutoverProcessingStartedEvent{
+	ydb.CutoverExportProcessingStarted(&controlPlane.CutoverExportProcessingStartedEvent{
 		BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CUTOVER", MigrationUUID: id}})
-	ydb.ImportCutoverProcessingStarted(&controlPlane.ImportCutoverProcessingStartedEvent{
+	ydb.CutoverImportProcessingStarted(&controlPlane.CutoverImportProcessingStartedEvent{
 		BaseEvent: controlPlane.BaseEvent{EventType: "IMPORT CUTOVER", MigrationUUID: id}})
 	exportEvent := <-ydb.eventChan
 	importEvent := <-ydb.eventChan
@@ -93,9 +93,9 @@ func TestCutoverProcessingStartedCompletesTheChangesPhase(t *testing.T) {
 func TestCutoverProcessedCompletesNoPhase(t *testing.T) {
 	id := uuid.New()
 	ydb := &YugabyteDB{eventChan: make(chan MigrationEvent, 2)}
-	ydb.ExportCutoverProcessed(&controlPlane.ExportCutoverProcessedEvent{
+	ydb.CutoverExportProcessed(&controlPlane.CutoverExportProcessedEvent{
 		BaseEvent: controlPlane.BaseEvent{EventType: "EXPORT CUTOVER", MigrationUUID: id}})
-	ydb.ImportCutoverProcessed(&controlPlane.ImportCutoverProcessedEvent{
+	ydb.CutoverImportProcessed(&controlPlane.CutoverImportProcessedEvent{
 		BaseEvent: controlPlane.BaseEvent{EventType: "IMPORT CUTOVER", MigrationUUID: id}})
 	exportEvent := <-ydb.eventChan
 	importEvent := <-ydb.eventChan
