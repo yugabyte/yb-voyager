@@ -297,6 +297,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"ARCHIVE CHANGES", "", "archive_changes.started", "archive_changes.completed"},
 			{"EXPORT CHANGES", "", "data.changes_export_started", "data.changes_exported"},
 			{"IMPORT CHANGES", "", "data.changes_import_started", "data.changes_imported"},
+			{"END MIGRATION", "", "migration.end_started", "migration.ended"},
 			{"EXPORT CUTOVER", "", "cutover.export_processing_started", "cutover.export_processed"},
 			{"IMPORT CUTOVER", "", "cutover.import_processing_started", "cutover.import_processed"},
 		} {

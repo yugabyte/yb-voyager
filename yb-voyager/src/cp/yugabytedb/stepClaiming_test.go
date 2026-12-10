@@ -418,7 +418,7 @@ func TestStepClaiming(t *testing.T) {
 		assert.False(t, got[0].executorRef.Valid)
 	})
 
-	t.Run("a step with no done entry closes succeeded", func(t *testing.T) {
+	t.Run("a step that never sent its done event closes succeeded", func(t *testing.T) {
 		migrationID := uuid.New()
 		withOperation(t, plan(t, migrationID, cp.STEP_END_MIGRATION))
 		controlPlane := newControlPlane(t)

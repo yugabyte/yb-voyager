@@ -63,6 +63,14 @@ func TestImportChangesPhase(t *testing.T) {
 	assert.Equal(t, controlPlane.STEP_IMPORT_DATA_TO_TARGET, stepForEventType["IMPORT CHANGES"])
 }
 
+func TestEndMigrationPhase(t *testing.T) {
+	phase := migrationPhases["END MIGRATION"]
+	assert.Equal(t, "migration.end_started", phase.startedEntry)
+	assert.Equal(t, "migration.ended", phase.doneEntry)
+	assert.Equal(t, "", phase.metadataKind)
+	assert.Equal(t, controlPlane.STEP_END_MIGRATION, stepForEventType["END MIGRATION"])
+}
+
 func TestCutoverPhases(t *testing.T) {
 	export := migrationPhases["EXPORT CUTOVER"]
 	assert.Equal(t, "cutover.export_processing_started", export.startedEntry)

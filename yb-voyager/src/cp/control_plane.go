@@ -122,6 +122,7 @@ type ControlPlane interface {
 	// Live source export only, once its replication slot and publication exist.
 	ReportCDCResources(*CDCResourcesEvent)
 
+	MigrationEndStarted(*MigrationEndStartedEvent)
 	MigrationEnded(*MigrationEndedEvent)
 
 	// ClaimStep, CloseStep and ChildProcessEnv are the step claiming hooks; see
@@ -354,6 +355,10 @@ type CDCResourcesEvent struct {
 	BaseEvent
 	ReplicationSlot string
 	Publication     string
+}
+
+type MigrationEndStartedEvent struct {
+	BaseEvent
 }
 
 // Sent on a resume that finds cutover to target already processed.

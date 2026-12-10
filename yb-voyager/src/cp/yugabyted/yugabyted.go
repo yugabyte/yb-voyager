@@ -386,6 +386,9 @@ func (cp *YugabyteD) UpdateImportedRowCount(
 	}
 }
 
+func (cp *YugabyteD) MigrationEndStarted(migrationEndStartedEvent *controlPlane.MigrationEndStartedEvent) {
+}
+
 func (cp *YugabyteD) MigrationEnded(migrationEndedEvent *controlPlane.MigrationEndedEvent) {
 }
 

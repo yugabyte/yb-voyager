@@ -513,6 +513,9 @@ func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImport
 	}
 }
 
+func (ybaeon *YBAeon) MigrationEndStarted(event *controlPlane.MigrationEndStartedEvent) {
+}
+
 func (ybaeon *YBAeon) MigrationEnded(event *controlPlane.MigrationEndedEvent) {
 	// No-op for now, but can be used to send final event to YB-Aeon
 }

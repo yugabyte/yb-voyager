@@ -11,11 +11,13 @@ import (
 
 	"github.com/dustin/go-humanize"
 	goerrors "github.com/go-errors/errors"
+	"github.com/google/uuid"
 	"github.com/samber/lo"
 	log "github.com/sirupsen/logrus"
 	"github.com/spf13/cobra"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/callhome"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/dbzm"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/lockfile"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
@@ -68,11 +70,16 @@ var endMigrationCmd = &cobra.Command{
 		} else {
 			utils.ErrExit("Aborting.")
 		}
+		// migrationUUID is the one the step was claimed under; the migration's
+		// meta.db is deleted below, so it is read once here.
+		endMigrationUUID := migrationUUID
+		sendMigrationEndStartedEvent(endMigrationUUID)
 
 		if msr.IsParentMigration() && msr.LatestIterationNumber == 0 {
 			//If normal migration flow
 			utils.PrintAndLogfInfo("\nEnding migration")
 			endMigrationCommandFn(false)
+			sendMigrationEndedEvent(endMigrationUUID)
 			utils.PrintAndLogfSuccess("\nEnded migration successfully")
 			return
 		}
@@ -80,6 +87,7 @@ var endMigrationCmd = &cobra.Command{
 			//If its an iteration like end migration on specific iteration do the cleanup of that iteration
 			utils.PrintAndLogfInfo("\nEnding migration")
 			endMigrationCommandFn(true)
+			sendMigrationEndedEvent(endMigrationUUID)
 			utils.PrintAndLogfSuccess("\nEnded migration successfully")
 			return
 		}
@@ -133,9 +141,32 @@ var endMigrationCmd = &cobra.Command{
 		exportDir = currExportDir
 		utils.PrintAndLogfInfo("\nEnding migration for iteration 0")
 		endMigrationCommandFn(false)
+		sendMigrationEndedEvent(endMigrationUUID)
 		utils.PrintAndLogfSuccess("\nEnded migration successfully for all iterations")
 
 	},
+}
+
+// The done event is sent after all cleanup succeeded and before the command
+// returns. The control plane writes through its own database connection, not
+// the export dir or the source and target databases cleaned up here, and end
+// migration never deletes migration_state rows. Reporting must not fail end
+// migration: a nil UUID is skipped.
+func sendMigrationEndStartedEvent(id uuid.UUID) {
+	if id == uuid.Nil {
+		log.Warnf("not reporting end migration to the control plane: no migration UUID")
+		return
+	}
+	event := cp.MigrationEndStartedEvent{BaseEvent: cp.BaseEvent{EventType: "END MIGRATION", MigrationUUID: id}}
+	controlPlane.MigrationEndStarted(&event)
+}
+
+func sendMigrationEndedEvent(id uuid.UUID) {
+	if id == uuid.Nil {
+		return
+	}
+	event := cp.MigrationEndedEvent{BaseEvent: cp.BaseEvent{EventType: "END MIGRATION", MigrationUUID: id}}
+	controlPlane.MigrationEnded(&event)
 }
 
 // TODO: do not use global variables
