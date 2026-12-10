@@ -159,6 +159,24 @@ func (cp *YugabyteDB) publishMigrationEvent(migrationEvent MigrationEvent) {
 	default:
 		cp.waitGroup.Done()
 		log.Warnf("Could not publish migration event %v", migrationEvent)
+		cp.recordDroppedDoneEvent(migrationEvent)
+	}
+}
+
+// A dropped done event leaves its entry unwritten, the same as a failed write,
+// so it must fail the step it belongs to rather than let it close succeeded.
+func (cp *YugabyteDB) recordDroppedDoneEvent(migrationEvent MigrationEvent) {
+	var doneEventType string
+	switch {
+	case migrationEvent.Status == STATUS_COMPLETED:
+		doneEventType = migrationEvent.EventType
+	case migrationEvent.CompletesPhase != "":
+		doneEventType = migrationEvent.CompletesPhase
+	default:
+		return
+	}
+	if own := cp.stepExecutionOwningDoneEvent(doneEventType); own != nil {
+		own.recordDoneErr(goerrors.Errorf("%s not sent: the control plane's event queue is full", migrationEvent.EventType))
 	}
 }
 
