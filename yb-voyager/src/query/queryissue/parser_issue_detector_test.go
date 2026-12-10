@@ -3631,8 +3631,10 @@ func TestVectorExtensionSupportByTargetVersion(t *testing.T) {
 		expectedIssues []QueryIssue
 	}{
 		{"vector before 2026.1.1.0", createVector, ybversion.V2026_1_0_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
-		{"vector in an older series", createVector, ybversion.V2025_2_0_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
 		{"vector from 2026.1.1.0", createVector, ybversion.V2026_1_1_0, nil},
+		{"vector before 2025.2.6.0", createVector, ybversion.V2025_2_3_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
+		{"vector from 2025.2.6.0", createVector, ybversion.V2025_2_6_0, nil},
+		{"vector in an older series", createVector, ybversion.V2025_1_4_0, []QueryIssue{NewVectorExtensionIssue("EXTENSION", "vector", createVector)}},
 		{"other extensions stay unsupported", createPostgis, ybversion.V2026_1_1_0, []QueryIssue{NewExtensionsIssue("EXTENSION", "postgis", createPostgis)}},
 	}
 	for _, tc := range testCases {
@@ -3697,18 +3699,22 @@ func TestVectorIndexIssues(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.stmt, func(t *testing.T) {
-			issues, err := detector.GetDDLIssues(tc.stmt, ybversion.V2026_1_1_0)
-			require.NoError(t, err)
-			assert.ElementsMatch(t, tc.expectedIssues, issues)
+			for _, targetVersion := range []*ybversion.YBVersion{ybversion.V2026_1_1_0, ybversion.V2025_2_6_0} {
+				issues, err := detector.GetDDLIssues(tc.stmt, targetVersion)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, tc.expectedIssues, issues, "target %s", targetVersion)
+			}
 
 			// a target without the vector extension reports none of these, only the extension itself
-			issues, err = detector.GetDDLIssues(tc.stmt, ybversion.V2026_1_0_0)
-			require.NoError(t, err)
 			var expectedWithoutVector []QueryIssue
 			if tc.stmt == btreeWithOptions {
 				expectedWithoutVector = tc.expectedIssues
 			}
-			assert.ElementsMatch(t, expectedWithoutVector, issues)
+			for _, targetVersion := range []*ybversion.YBVersion{ybversion.V2026_1_0_0, ybversion.V2025_2_3_0} {
+				issues, err := detector.GetDDLIssues(tc.stmt, targetVersion)
+				require.NoError(t, err)
+				assert.ElementsMatch(t, expectedWithoutVector, issues, "target %s", targetVersion)
+			}
 		})
 	}
 }

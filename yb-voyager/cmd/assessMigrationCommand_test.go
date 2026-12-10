@@ -730,6 +730,8 @@ func Test_AssessMigration_VectorIndexes(t *testing.T) {
 	}{
 		{"target supports vector", "2026.1.1.0", vectorIndexIssues},
 		{"target without vector", "2026.1.0.0", []reportedIssue{vectorExtensionIssue}},
+		{"2025.2 target supports vector", "2025.2.6.0", vectorIndexIssues},
+		{"2025.2 target without vector", "2025.2.3.0", []reportedIssue{vectorExtensionIssue}},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

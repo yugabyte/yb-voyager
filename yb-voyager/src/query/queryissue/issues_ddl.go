@@ -2032,8 +2032,9 @@ var vectorExtensionIssue = issue.Issue{
 	Impact:      constants.IMPACT_LEVEL_3,
 	Description: UNSUPPORTED_EXTENSION_ISSUE_DESCRIPTION,
 	GH:          "https://github.com/yugabyte/yb-voyager/issues/1538",
-	DocsLink:    "https://docs.yugabyte.com/preview/explore/ysql-language-features/pg-extensions/",
+	DocsLink:    "https://docs.yugabyte.com/v2025.2/additional-features/pg-extensions/extension-pgvector/",
 	MinimumVersionsFixedIn: map[string]*ybversion.YBVersion{
+		ybversion.SERIES_2025_2: ybversion.V2025_2_6_0,
 		ybversion.SERIES_2026_1: ybversion.V2026_1_1_0,
 	},
 }
