@@ -298,6 +298,8 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"EXPORT CHANGES", "", "data.changes_export_started", "data.changes_exported"},
 			{"IMPORT CHANGES", "", "data.changes_import_started", "data.changes_imported"},
 			{"END MIGRATION", "", "migration.end_started", "migration.ended"},
+			{"EXPORT CUTOVER", "", "cutover.export_processing_started", "cutover.export_processed"},
+			{"IMPORT CUTOVER", "", "cutover.import_processing_started", "cutover.import_processed"},
 		} {
 			phaseUUID := uuid.New()
 			require.NoError(t, controlPlane.sendMigrationEvent(MigrationEvent{
@@ -368,10 +370,12 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 		assert.Equal(t, "data.changes_import_started", names)
 	})
 
-	t.Run("live changes completion writes the done entries and a re-send leaves them true", func(t *testing.T) {
+	t.Run("live cutover writes the changes done entry with the processing-started entry, then the processed entry", func(t *testing.T) {
 		liveUUID := uuid.New()
 		exportChanges := cp.BaseEvent{EventType: "EXPORT CHANGES", MigrationUUID: liveUUID}
 		importChanges := cp.BaseEvent{EventType: "IMPORT CHANGES", MigrationUUID: liveUUID}
+		exportCutover := cp.BaseEvent{EventType: "EXPORT CUTOVER", MigrationUUID: liveUUID}
+		importCutover := cp.BaseEvent{EventType: "IMPORT CUTOVER", MigrationUUID: liveUUID}
 		current := func() string {
 			var current string
 			err := db.QueryRow(`SELECT coalesce(string_agg(name || '=' || value::text, ',' ORDER BY name COLLATE "C"), '') FROM (
@@ -383,19 +387,51 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 		controlPlane.ChangesExportStarted(&cp.ChangesExportStartedEvent{BaseEvent: exportChanges})
 		controlPlane.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: importChanges})
 		flush()
-		controlPlane.ChangesExportCompleted(&cp.ChangesExportCompletedEvent{BaseEvent: exportChanges})
+		assert.Equal(t, "data.changes_export_started=true,data.changes_import_started=true", current())
+
+		controlPlane.ExportCutoverProcessingStarted(&cp.ExportCutoverProcessingStartedEvent{BaseEvent: exportCutover})
 		flush()
-		assert.Equal(t, "data.changes_export_started=true,data.changes_exported=true,data.changes_import_started=true", current())
-		controlPlane.ChangesImportCompleted(&cp.ChangesImportCompletedEvent{BaseEvent: importChanges})
+		assert.Equal(t, "cutover.export_processing_started=true,data.changes_export_started=true,"+
+			"data.changes_exported=true,data.changes_import_started=true", current())
+		controlPlane.ExportCutoverProcessed(&cp.ExportCutoverProcessedEvent{BaseEvent: exportCutover})
+		controlPlane.ImportCutoverProcessingStarted(&cp.ImportCutoverProcessingStartedEvent{BaseEvent: importCutover})
+		controlPlane.ImportCutoverProcessed(&cp.ImportCutoverProcessedEvent{BaseEvent: importCutover})
 		flush()
-		want := "data.changes_export_started=true,data.changes_exported=true," +
+		want := "cutover.export_processed=true,cutover.export_processing_started=true," +
+			"cutover.import_processed=true,cutover.import_processing_started=true," +
+			"data.changes_export_started=true,data.changes_exported=true," +
 			"data.changes_import_started=true,data.changes_imported=true"
 		assert.Equal(t, want, current())
-		// a resumed command that finds cutover already processed sends the events again
+
+		// a resumed command that finds cutover already processed re-sends the done entries
 		controlPlane.ChangesExportCompleted(&cp.ChangesExportCompletedEvent{BaseEvent: exportChanges})
+		controlPlane.ExportCutoverProcessed(&cp.ExportCutoverProcessedEvent{BaseEvent: exportCutover})
 		controlPlane.ChangesImportCompleted(&cp.ChangesImportCompletedEvent{BaseEvent: importChanges})
+		controlPlane.ImportCutoverProcessed(&cp.ImportCutoverProcessedEvent{BaseEvent: importCutover})
 		flush()
 		assert.Equal(t, want, current())
+
+		// a resume between detected and processed re-sends the started statement: it
+		// unsets the processed entry and keeps the changes entry true
+		controlPlane.ExportCutoverProcessingStarted(&cp.ExportCutoverProcessingStartedEvent{BaseEvent: exportCutover})
+		flush()
+		assert.Equal(t, "cutover.export_processed=false,cutover.export_processing_started=true,"+
+			"cutover.import_processed=true,cutover.import_processing_started=true,"+
+			"data.changes_export_started=true,data.changes_exported=true,"+
+			"data.changes_import_started=true,data.changes_imported=true", current())
+		controlPlane.ExportCutoverProcessed(&cp.ExportCutoverProcessedEvent{BaseEvent: exportCutover})
+		flush()
+		assert.Equal(t, want, current())
+	})
+
+	t.Run("a processing-started statement that completes an unknown phase writes nothing", func(t *testing.T) {
+		badUUID := uuid.New()
+		assert.ErrorContains(t, controlPlane.sendMigrationEvent(MigrationEvent{MigrationUUID: badUUID,
+			EventType: "EXPORT CUTOVER", Status: STATUS_IN_PROGRESS, CompletesPhase: "NO SUCH PHASE"}),
+			`completes unknown migration event type "NO SUCH PHASE"`)
+		var count int
+		require.NoError(t, db.QueryRow(`SELECT count(*) FROM voyager_core.migration_state WHERE migration_id = $1`, badUUID).Scan(&count))
+		assert.Equal(t, 0, count)
 	})
 
 	t.Run("finalize leaves the import schema entries alone", func(t *testing.T) {
@@ -621,6 +657,9 @@ func TestYugabyteDBStructs(t *testing.T) {
 		EventType     string    `json:"event_type"`
 		Payload       string    `json:"payload"`
 		Status        string    `json:"status"`
+		// The phase whose done entry is written in the same statement as this
+		// event's started entry.
+		CompletesPhase string `json:"completes_phase,omitempty"`
 	}{}
 
 	t.Run("Validate MigrationEvent Struct Definition", func(t *testing.T) {

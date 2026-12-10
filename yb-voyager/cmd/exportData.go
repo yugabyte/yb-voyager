@@ -188,9 +188,12 @@ func handleCutoverAlreadyProcessedForExportData() {
 }
 
 // ErrExit does not drain the control plane's event queue, so wait for the
-// event here; the exit that follows still closes the step as failed.
+// events here; the exit that follows still closes the step as failed. Only the
+// done entries are re-sent: the processing-started event would unset
+// cutover.export_processed.
 func reportChangesExportCompletedBeforeExit() {
 	sendChangesExportCompletedEvent()
+	sendExportCutoverProcessedEvent()
 	controlPlane.Finalize()
 }
 
@@ -966,7 +969,7 @@ func exportData() (failure error) {
 				injectCutoverToSourceExporterPostMarkProcessed()
 			}
 			if exporterRole == SOURCE_DB_EXPORTER_ROLE {
-				sendChangesExportCompletedEvent()
+				sendExportCutoverProcessedEvent()
 				injectCutoverToTargetExporterPostMarkProcessed()
 			}
 
@@ -1003,6 +1006,7 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	}
 	if ok {
 		utils.PrintAndLogf("Cutover already initiated, skipping export data")
+		sendExportCutoverProcessingStartedIfLiveSourceExport()
 		return nil
 	}
 
@@ -1025,8 +1029,17 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	if err != nil {
 		return fmt.Errorf("failed to update cutover detected flag: %w", err)
 	}
+	sendExportCutoverProcessingStartedIfLiveSourceExport()
 	injectAfterCompletingDebezium()
 	return nil
+}
+
+// The detected flag is also set when a snapshot-only Debezium export ends, so
+// this is limited to a live export.
+func sendExportCutoverProcessingStartedIfLiveSourceExport() {
+	if exporterRole == SOURCE_DB_EXPORTER_ROLE && changeStreamingIsEnabled(exportType) {
+		sendExportCutoverProcessingStartedEvent()
+	}
 }
 
 func updateCutoverDetectedFlag(exporterRole string) error {
