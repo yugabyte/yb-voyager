@@ -323,6 +323,8 @@ func importDataCommandFn(cmd *cobra.Command, args []string) {
 
 func sendImportDataPayloadToCallhomeAndControlPlane() {
 	//send callhome / control plane payload before starting export data from target
+	// Offline: done only after post-snapshot processing. Live sent it when the
+	// snapshot load finished.
 	if !changeStreamingIsEnabled(importType) {
 		importDataCompletedEvent := createSnapshotImportCompletedEvent()
 		controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
@@ -1325,6 +1327,7 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 			utils.ErrExit("failed to import snapshot data: %w", err)
 		}
 		utils.PrintAndLogf("snapshot data import complete\n\n")
+		// Live: the snapshot is done here; what follows is the changes phase.
 		if sendSnapshotEvents && changeStreamingIsEnabled(importType) {
 			importDataCompletedEvent := createSnapshotImportCompletedEvent()
 			controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
@@ -2499,38 +2502,32 @@ func createSnapshotImportCompletedEvent() cp.SnapshotImportCompletedEvent {
 	return result
 }
 
-// A live target import that has no snapshot to import this run sends no
-// snapshot events. Every other import sends them.
+// False for a live import with no snapshot to import this run: changes only, or a
+// resume without --start-clean whose every task is already completed
+// (importSnapshotData classifies the tasks the same way). Offline imports, and
+// a state that can't be read, send them as before.
 func snapshotImportEventsAreSent(importType string, startClean bool, tasks []*ImportFileTask,
 	fileImportState func(filePath string, tableNameTup sqlname.NameTuple) (FileImportState, error)) bool {
-	return !liveImportHasNoSnapshotToImport(importType, startClean, tasks, fileImportState)
-}
-
-// Without --start-clean, a live import whose every task is already completed
-// imports no snapshot: importSnapshotData classifies the tasks the same way and
-// finds nothing left to import. Errors and offline imports report as before.
-func liveImportHasNoSnapshotToImport(importType string, startClean bool, tasks []*ImportFileTask,
-	fileImportState func(filePath string, tableNameTup sqlname.NameTuple) (FileImportState, error)) bool {
 	if !changeStreamingIsEnabled(importType) {
-		return false
-	}
-	if importType == CHANGES_ONLY {
 		return true
 	}
-	if startClean || len(tasks) == 0 {
+	if importType == CHANGES_ONLY {
 		return false
+	}
+	if startClean || len(tasks) == 0 {
+		return true
 	}
 	for _, task := range tasks {
 		state, err := fileImportState(task.FilePath, task.TableNameTup)
 		if err != nil {
 			log.Warnf("reporting the snapshot import start to the control plane: %v", err)
-			return false
+			return true
 		}
 		if state != FILE_IMPORT_COMPLETED && state != FILE_IMPORT_COMPLETED_WITH_ERRORS {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 // Sent each time a live import to target starts streaming, a resume included, so
