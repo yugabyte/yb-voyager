@@ -326,8 +326,7 @@ func sendImportDataPayloadToCallhomeAndControlPlane() {
 	// Offline: done only after post-snapshot processing. Live sent it when the
 	// snapshot load finished.
 	if !changeStreamingIsEnabled(importType) {
-		importDataCompletedEvent := createSnapshotImportCompletedEvent()
-		controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
+		sendSnapshotImportCompletedEvent()
 	}
 	packAndSendImportDataToTargetPayload(COMPLETE, nil)
 }
@@ -1244,8 +1243,7 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 	sendSnapshotEvents := importerRole == TARGET_DB_IMPORTER_ROLE &&
 		snapshotImportEventsAreSent(importType, bool(startClean), importFileTasks, NewImportDataState(exportDir).GetFileImportState)
 	if sendSnapshotEvents {
-		importDataStartEvent := createSnapshotImportStartedEvent()
-		controlPlane.SnapshotImportStarted(&importDataStartEvent)
+		sendSnapshotImportStartedEvent()
 	}
 	err = updateTargetConfInMigrationStatus()
 	if err != nil {
@@ -1329,8 +1327,7 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 		utils.PrintAndLogf("snapshot data import complete\n\n")
 		// Live: the snapshot is done here; what follows is the changes phase.
 		if sendSnapshotEvents && changeStreamingIsEnabled(importType) {
-			importDataCompletedEvent := createSnapshotImportCompletedEvent()
-			controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
+			sendSnapshotImportCompletedEvent()
 		}
 	}
 
@@ -2500,6 +2497,16 @@ func createSnapshotImportCompletedEvent() cp.SnapshotImportCompletedEvent {
 	result := cp.SnapshotImportCompletedEvent{}
 	initBaseTargetEvent(&result.BaseEvent, "IMPORT DATA")
 	return result
+}
+
+func sendSnapshotImportStartedEvent() {
+	event := createSnapshotImportStartedEvent()
+	controlPlane.SnapshotImportStarted(&event)
+}
+
+func sendSnapshotImportCompletedEvent() {
+	event := createSnapshotImportCompletedEvent()
+	controlPlane.SnapshotImportCompleted(&event)
 }
 
 // False for a live import with no snapshot to import this run: changes only, or a
