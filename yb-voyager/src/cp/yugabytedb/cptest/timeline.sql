@@ -1,6 +1,6 @@
 -- The timeline of one migration in voyager_core, newest last. $1 is the
--- migration uuid. Read by scripts/cp-timeline.sh and by the scenario tests,
--- which split it on its echo lines. Needs the step claiming tables.
+-- migration uuid. Read by scripts/cp-timeline.sh and by cptest.Timeline,
+-- which splits it on its echo lines. Needs the step claiming tables.
 
 \echo migration_state
 SELECT to_char(ms.set_at, 'YYYY-MM-DD HH24:MI:SS.US') AS set_at,
