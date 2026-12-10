@@ -38,6 +38,25 @@ func (r *liveExportEventRecorder) ChangesExportStarted(e *cp.ChangesExportStarte
 	r.events = append(r.events, e.BaseEvent)
 }
 
+func (r *liveExportEventRecorder) ChangesExportCompleted(e *cp.ChangesExportCompletedEvent) {
+	r.kinds = append(r.kinds, "changes completed")
+	r.events = append(r.events, e.BaseEvent)
+}
+
+func TestChangesExportCompletedEvent(t *testing.T) {
+	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
+	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
+	recorder := &liveExportEventRecorder{NoopControlPlane: noopcp.New()}
+	controlPlane = recorder
+	migrationUUID = uuid.New()
+
+	sendChangesExportCompletedEvent()
+
+	assert.Equal(t, []string{"changes completed"}, recorder.kinds)
+	assert.Equal(t, "EXPORT CHANGES", recorder.events[0].EventType)
+	assert.Equal(t, migrationUUID, recorder.events[0].MigrationUUID)
+}
+
 func TestLiveExportControlPlaneEvents(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })

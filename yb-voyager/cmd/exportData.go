@@ -168,6 +168,7 @@ func handleCutoverAlreadyProcessedForExportData() {
 	switch exporterRole {
 	case SOURCE_DB_EXPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
+			reportChangesExportCompletedBeforeExit()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case TARGET_DB_EXPORTER_FF_ROLE:
@@ -185,6 +186,14 @@ func handleCutoverAlreadyProcessedForExportData() {
 	//If cutover is not completed then start further commands after current export data
 	startFurtherCommandsAfterCurrentExportData()
 }
+
+// ErrExit does not drain the control plane's event queue, so wait for the
+// event here; the exit that follows still closes the step as failed.
+func reportChangesExportCompletedBeforeExit() {
+	sendChangesExportCompletedEvent()
+	controlPlane.Finalize()
+}
+
 func startFurtherCommandsAfterCurrentExportData() {
 	//Fallback import data to source command after export data from source
 	startFallBackSetupIfRequired()
@@ -957,6 +966,7 @@ func exportData() (failure error) {
 				injectCutoverToSourceExporterPostMarkProcessed()
 			}
 			if exporterRole == SOURCE_DB_EXPORTER_ROLE {
+				sendChangesExportCompletedEvent()
 				injectCutoverToTargetExporterPostMarkProcessed()
 			}
 
