@@ -174,11 +174,10 @@ var importDataToTargetCmd = &cobra.Command{
 	Run: importDataCmd.Run,
 }
 
-// ErrExit does not drain the control plane's event queue, so wait for the
-// events here; the exit that follows still closes the step as failed. Only the
-// done entries are re-sent: the processing-started event would unset
-// cutover.import_processed.
-func reportChangesImportCompletedBeforeExit() {
+// The previous run processed cutover but its done entries may not have been
+// written. Re-send them before exiting. Finalize waits for them, since ErrExit
+// exits without sending queued events.
+func resendImportCutoverDoneEntries() {
 	sendChangesImportCompletedEvent()
 	sendImportCutoverProcessedEvent()
 	controlPlane.Finalize()
@@ -193,7 +192,7 @@ func handleCutoverAlreadyProcessedForImportData() {
 	switch importerRole {
 	case TARGET_DB_IMPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
-			reportChangesImportCompletedBeforeExit()
+			resendImportCutoverDoneEntries()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case SOURCE_REPLICA_DB_IMPORTER_ROLE:
