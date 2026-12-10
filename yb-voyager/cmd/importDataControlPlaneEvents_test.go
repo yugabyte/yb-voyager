@@ -47,6 +47,56 @@ func (r *liveImportCompletedRecorder) ChangesImportCompleted(e *cp.ChangesImport
 	r.events = append(r.events, *e)
 }
 
+type liveImportCutoverRecorder struct {
+	*noopcp.NoopControlPlane
+	kinds  []string
+	events []cp.BaseEvent
+}
+
+func (r *liveImportCutoverRecorder) ChangesImportCompleted(e *cp.ChangesImportCompletedEvent) {
+	r.kinds = append(r.kinds, "changes completed")
+	r.events = append(r.events, e.BaseEvent)
+}
+
+func (r *liveImportCutoverRecorder) ImportCutoverProcessingStarted(e *cp.ImportCutoverProcessingStartedEvent) {
+	r.kinds = append(r.kinds, "cutover processing started")
+	r.events = append(r.events, e.BaseEvent)
+}
+
+func (r *liveImportCutoverRecorder) ImportCutoverProcessed(e *cp.ImportCutoverProcessedEvent) {
+	r.kinds = append(r.kinds, "cutover processed")
+	r.events = append(r.events, e.BaseEvent)
+}
+
+func TestImportCutoverEvents(t *testing.T) {
+	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
+	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
+	recorder := &liveImportCutoverRecorder{NoopControlPlane: noopcp.New()}
+	controlPlane = recorder
+	migrationUUID = uuid.New()
+
+	sendImportCutoverProcessingStartedEvent()
+	sendImportCutoverProcessedEvent()
+
+	assert.Equal(t, []string{"cutover processing started", "cutover processed"}, recorder.kinds)
+	for _, event := range recorder.events {
+		assert.Equal(t, "IMPORT CUTOVER", event.EventType)
+		assert.Equal(t, migrationUUID, event.MigrationUUID)
+	}
+}
+
+func TestReportChangesImportCompletedBeforeExitResendsOnlyTheDoneEntries(t *testing.T) {
+	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
+	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
+	recorder := &liveImportCutoverRecorder{NoopControlPlane: noopcp.New()}
+	controlPlane = recorder
+	migrationUUID = uuid.New()
+
+	reportChangesImportCompletedBeforeExit()
+
+	assert.Equal(t, []string{"changes completed", "cutover processed"}, recorder.kinds)
+}
+
 func TestChangesImportCompletedEvent(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })

@@ -175,9 +175,12 @@ var importDataToTargetCmd = &cobra.Command{
 }
 
 // ErrExit does not drain the control plane's event queue, so wait for the
-// event here; the exit that follows still closes the step as failed.
+// events here; the exit that follows still closes the step as failed. Only the
+// done entries are re-sent: the processing-started event would unset
+// cutover.import_processed.
 func reportChangesImportCompletedBeforeExit() {
 	sendChangesImportCompletedEvent()
+	sendImportCutoverProcessedEvent()
 	controlPlane.Finalize()
 }
 
@@ -1405,7 +1408,7 @@ func postCutoverProcessing(importTableList []sqlname.NameTuple) error {
 		injectCutoverToSourceImporterPostMarkProcessed()
 	}
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
-		sendChangesImportCompletedEvent()
+		sendImportCutoverProcessedEvent()
 		injectCutoverToTargetImporterPostMarkProcessed()
 	}
 
@@ -2538,12 +2541,29 @@ func sendChangesImportStartedEvent() {
 	controlPlane.ChangesImportStarted(&event)
 }
 
-// Sent after cutover to target is processed, and again when a resumed import
-// finds it already processed, which repairs a first write that was lost.
+// Sent when a resumed import finds cutover to target already processed, which
+// repairs a first write that was lost. Normally data.changes_imported is
+// written by sendImportCutoverProcessingStartedEvent.
 func sendChangesImportCompletedEvent() {
 	event := cp.ChangesImportCompletedEvent{}
 	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
 	controlPlane.ChangesImportCompleted(&event)
+}
+
+// Sent when the target importer detects cutover to target, and again on a
+// resume that finds it detected but not processed.
+func sendImportCutoverProcessingStartedEvent() {
+	event := cp.ImportCutoverProcessingStartedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CUTOVER")
+	controlPlane.ImportCutoverProcessingStarted(&event)
+}
+
+// Sent after the target importer marks cutover to target processed, and again
+// when a resumed import finds it already processed.
+func sendImportCutoverProcessedEvent() {
+	event := cp.ImportCutoverProcessedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CUTOVER")
+	controlPlane.ImportCutoverProcessed(&event)
 }
 
 // createInitialImportDataTableMetrics sets table-scope metrics (totals, expected

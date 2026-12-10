@@ -82,8 +82,13 @@ type ControlPlane interface {
 
 	// Live export only; sent when streaming starts.
 	ChangesExportStarted(*ChangesExportStartedEvent)
-	// Source exporter only; sent once cutover to target has been processed.
+	// Source exporter only; sent on a resume that finds cutover already processed.
 	ChangesExportCompleted(*ChangesExportCompletedEvent)
+	// Source exporter only; sent when cutover to target is detected. Also records
+	// the changes export as done, in the same write.
+	ExportCutoverProcessingStarted(*ExportCutoverProcessingStartedEvent)
+	// Source exporter only; sent once cutover to target has been processed.
+	ExportCutoverProcessed(*ExportCutoverProcessedEvent)
 
 	ImportSchemaStarted(*ImportSchemaStartedEvent)
 	ImportSchemaCompleted(*ImportSchemaCompletedEvent)
@@ -101,8 +106,13 @@ type ControlPlane interface {
 
 	// Live import to target only.
 	ChangesImportStarted(*ChangesImportStartedEvent)
-	// Target importer only; sent once cutover to target has been processed.
+	// Target importer only; sent on a resume that finds cutover already processed.
 	ChangesImportCompleted(*ChangesImportCompletedEvent)
+	// Target importer only; sent when cutover to target is detected. Also records
+	// the changes import as done, in the same write.
+	ImportCutoverProcessingStarted(*ImportCutoverProcessingStartedEvent)
+	// Target importer only; sent once cutover to target has been processed.
+	ImportCutoverProcessed(*ImportCutoverProcessedEvent)
 
 	MigrationEnded(*MigrationEndedEvent)
 
@@ -247,8 +257,18 @@ type ChangesExportStartedEvent struct {
 	BaseEvent
 }
 
-// Sent when the source exporter has processed cutover to target.
+// Sent on a resume that finds cutover to target already processed.
 type ChangesExportCompletedEvent struct {
+	BaseEvent
+}
+
+// Sent when the source exporter detects cutover to target.
+type ExportCutoverProcessingStartedEvent struct {
+	BaseEvent
+}
+
+// Sent when the source exporter has processed cutover to target.
+type ExportCutoverProcessedEvent struct {
 	BaseEvent
 }
 
@@ -307,8 +327,18 @@ type ChangesImportStartedEvent struct {
 	BaseEvent
 }
 
-// Sent when the target importer has processed cutover to target.
+// Sent on a resume that finds cutover to target already processed.
 type ChangesImportCompletedEvent struct {
+	BaseEvent
+}
+
+// Sent when the target importer detects cutover to target.
+type ImportCutoverProcessingStartedEvent struct {
+	BaseEvent
+}
+
+// Sent when the target importer has processed cutover to target.
+type ImportCutoverProcessedEvent struct {
 	BaseEvent
 }
 

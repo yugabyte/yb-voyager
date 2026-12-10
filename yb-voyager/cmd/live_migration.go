@@ -124,6 +124,9 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 	}
 	if ok {
 		log.Info("cutover is initiated and the event is detected..")
+		if importerRole == TARGET_DB_IMPORTER_ROLE {
+			sendImportCutoverProcessingStartedEvent()
+		}
 		return nil
 	}
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
@@ -300,6 +303,9 @@ func streamChangesFromSegment(
 		})
 		if err != nil {
 			return goerrors.Errorf("error marking segment as processed and updating cutover detected in txn: %w", err)
+		}
+		if importerRole == TARGET_DB_IMPORTER_ROLE {
+			sendImportCutoverProcessingStartedEvent()
 		}
 		updateCallhomeImportPhase(cutoverEvent)
 		eventQueue.EndOfQueue = true
