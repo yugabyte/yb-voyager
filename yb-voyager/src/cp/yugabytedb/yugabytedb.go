@@ -768,16 +768,40 @@ var tableProgressStatuses = map[string]string{
 	STATUS_COMPLETED:   "completed",
 }
 
-func (cp *YugabyteDB) sendTableDataProgress(tableProgressList []TableProgress) error {
+// progressStamp returns the SQL fragments that stamp an upsert of
+// table_data_progress with the step execution, and the argument they bind.
+// With none, the fragments are empty and the statement is the unstamped one.
+func progressStamp(stepExecutionID *int64, placeholder int) (column, value, update string, args []any) {
+	if stepExecutionID == nil {
+		return "", "", "", nil
+	}
+	return ", " + STEP_EXECUTION_ID_COLUMN, fmt.Sprintf(", $%d::bigint", placeholder),
+		",\n\t\t\t" + STEP_EXECUTION_ID_COLUMN + " = EXCLUDED." + STEP_EXECUTION_ID_COLUMN, []any{*stepExecutionID}
+}
+
+// stepExecutionForProgress is the step execution to stamp a table_data_progress
+// write with: nil when claiming is off, an error when it is on and none is held.
+func (cp *YugabyteDB) stepExecutionForProgress(what string) (*int64, error) {
+	stepExecutionID := cp.activeStepExecutionID()
+	if stepExecutionID == nil && cp.stepClaimingEnabled() {
+		return nil, goerrors.Errorf("%s not recorded: step claiming is on but no step execution is held", what)
+	}
+	return stepExecutionID, nil
+}
+
+// tableDataProgressStatement upserts the snapshot columns. The stamp records
+// the step execution that last wrote the row's numbers.
+func tableDataProgressStatement(tableProgressList []TableProgress, stepExecutionID *int64) (string, []any, error) {
+	stampColumn, stampValue, stampUpdate, stampArgs := progressStamp(stepExecutionID, 9)
 	// One array per column, so table and schema names are bound, not spliced
 	// into the statement.
 	cmd := fmt.Sprintf(`
 		INSERT INTO %s (
 			migration_id, db_role, direction, schema_name, table_name,
-			status, snapshot_rows_estimated, snapshot_rows, updated_at
+			status, snapshot_rows_estimated, snapshot_rows, updated_at%s
 		)
 		SELECT m.migration_id::uuid, m.db_role, m.direction, m.schema_name, m.table_name,
-			m.status, m.total_rows, m.completed_rows, now()
+			m.status, m.total_rows, m.completed_rows, now()%s
 		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::text[], $7::bigint[], $8::bigint[])
 			AS m (migration_id, db_role, direction, schema_name, table_name, status, total_rows, completed_rows)
 		ON CONFLICT (migration_id, db_role, direction, schema_name, table_name)
@@ -785,8 +809,8 @@ func (cp *YugabyteDB) sendTableDataProgress(tableProgressList []TableProgress) e
 			status = EXCLUDED.status,
 			snapshot_rows_estimated = EXCLUDED.snapshot_rows_estimated,
 			snapshot_rows = EXCLUDED.snapshot_rows,
-			updated_at = EXCLUDED.updated_at
-	`, QUALIFIED_TABLE_DATA_PROGRESS_TABLE_NAME)
+			updated_at = EXCLUDED.updated_at%s
+	`, QUALIFIED_TABLE_DATA_PROGRESS_TABLE_NAME, stampColumn, stampValue, stampUpdate)
 
 	n := len(tableProgressList)
 	migrationIDs := make([]string, 0, n)
@@ -800,11 +824,11 @@ func (cp *YugabyteDB) sendTableDataProgress(tableProgressList []TableProgress) e
 	for _, progress := range tableProgressList {
 		stream, ok := tableProgressStreams[progress.EventType]
 		if !ok {
-			return goerrors.Errorf("unknown row count event type %q for table %s", progress.EventType, progress.TableName)
+			return "", nil, goerrors.Errorf("unknown row count event type %q for table %s", progress.EventType, progress.TableName)
 		}
 		status, ok := tableProgressStatuses[progress.Status]
 		if !ok {
-			return goerrors.Errorf("unknown row count status %q for table %s", progress.Status, progress.TableName)
+			return "", nil, goerrors.Errorf("unknown row count status %q for table %s", progress.Status, progress.TableName)
 		}
 		migrationIDs = append(migrationIDs, progress.MigrationUUID.String())
 		dbRoles = append(dbRoles, stream.dbRole)
@@ -816,7 +840,20 @@ func (cp *YugabyteDB) sendTableDataProgress(tableProgressList []TableProgress) e
 		completedRows = append(completedRows, progress.CompletedRowCount)
 	}
 
-	return cp.exec(cmd, migrationIDs, dbRoles, directions, schemaNames, tableNames, statuses, totalRows, completedRows)
+	args := append([]any{migrationIDs, dbRoles, directions, schemaNames, tableNames, statuses, totalRows, completedRows}, stampArgs...)
+	return cmd, args, nil
+}
+
+func (cp *YugabyteDB) sendTableDataProgress(tableProgressList []TableProgress) error {
+	stepExecutionID, err := cp.stepExecutionForProgress("table data progress")
+	if err != nil {
+		return err
+	}
+	cmd, args, err := tableDataProgressStatement(tableProgressList, stepExecutionID)
+	if err != nil {
+		return err
+	}
+	return cp.exec(cmd, args...)
 }
 
 // exec runs cmd on the control plane database. A failed connect or statement
@@ -900,16 +937,17 @@ func cdcCountsDue(last map[string]sentCDCCounts, events []*controlPlane.UpdateCD
 	return due
 }
 
-// cdcCountsStatement upserts only the cdc_* columns and updated_at, so the
-// status and snapshot columns the snapshot path writes are left alone.
-func cdcCountsStatement(countsList []TableCDCCounts) (string, []any, error) {
+// cdcCountsStatement upserts only the cdc_* columns, updated_at and the stamp,
+// so the status and snapshot columns the snapshot path writes are left alone.
+func cdcCountsStatement(countsList []TableCDCCounts, stepExecutionID *int64) (string, []any, error) {
+	stampColumn, stampValue, stampUpdate, stampArgs := progressStamp(stepExecutionID, 9)
 	cmd := fmt.Sprintf(`
 		INSERT INTO %s (
 			migration_id, db_role, direction, schema_name, table_name,
-			cdc_inserts, cdc_updates, cdc_deletes, updated_at
+			cdc_inserts, cdc_updates, cdc_deletes, updated_at%s
 		)
 		SELECT m.migration_id::uuid, m.db_role, m.direction, m.schema_name, m.table_name,
-			m.inserts, m.updates, m.deletes, now()
+			m.inserts, m.updates, m.deletes, now()%s
 		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::bigint[], $8::bigint[])
 			AS m (migration_id, db_role, direction, schema_name, table_name, inserts, updates, deletes)
 		ON CONFLICT (migration_id, db_role, direction, schema_name, table_name)
@@ -917,8 +955,8 @@ func cdcCountsStatement(countsList []TableCDCCounts) (string, []any, error) {
 			cdc_inserts = EXCLUDED.cdc_inserts,
 			cdc_updates = EXCLUDED.cdc_updates,
 			cdc_deletes = EXCLUDED.cdc_deletes,
-			updated_at = EXCLUDED.updated_at
-	`, QUALIFIED_TABLE_DATA_PROGRESS_TABLE_NAME)
+			updated_at = EXCLUDED.updated_at%s
+	`, QUALIFIED_TABLE_DATA_PROGRESS_TABLE_NAME, stampColumn, stampValue, stampUpdate)
 
 	n := len(countsList)
 	migrationIDs := make([]string, 0, n)
@@ -943,11 +981,16 @@ func cdcCountsStatement(countsList []TableCDCCounts) (string, []any, error) {
 		updates = append(updates, counts.Updates)
 		deletes = append(deletes, counts.Deletes)
 	}
-	return cmd, []any{migrationIDs, dbRoles, directions, schemaNames, tableNames, inserts, updates, deletes}, nil
+	args := append([]any{migrationIDs, dbRoles, directions, schemaNames, tableNames, inserts, updates, deletes}, stampArgs...)
+	return cmd, args, nil
 }
 
 func (cp *YugabyteDB) sendTableCDCCounts(countsList []TableCDCCounts) error {
-	cmd, args, err := cdcCountsStatement(countsList)
+	stepExecutionID, err := cp.stepExecutionForProgress("table CDC counts")
+	if err != nil {
+		return err
+	}
+	cmd, args, err := cdcCountsStatement(countsList, stepExecutionID)
 	if err != nil {
 		return err
 	}

@@ -83,6 +83,9 @@ Full design: `design-specs/cp-step-claiming.md`.
   `ON CONFLICT DO UPDATE command cannot affect row a second time` (21000), so
   the initial `not_started` batch of such an import is dropped. Later updates
   each carry one leaf's counts and overwrite the root's row.
+- **`table_data_progress.step_execution_id` is last-writer only.** It keeps no
+  history, so a retry overwrites the earlier step execution's stamp, and a table
+  the retry has not written yet keeps the old one.
 - **Import resume resets progress.** On resume, `import data` first reports
   every pending table as `not_started` with 0 rows, and the upsert overwrites
   the row. It is correct again after the table's next progress update.

@@ -212,6 +212,18 @@ The live backlog of a table is `source`/`export` minus `target`/`import`, per
 count. The two rows are written independently, so the difference can briefly
 be negative. A missing row counts as 0.
 
+- `step_execution_id` (nullable, platform-created, see below): the step
+  execution that last wrote the row's numbers. Every upsert Voyager makes sets
+  it: snapshot row counts and CDC counts, export and import. It is a
+  last-writer stamp, not history: a retry overwrites it, and a row the retry
+  has not touched keeps the earlier stamp. Set only with step claiming on; with
+  it off the column is left out of the statement and stays NULL. With it on, a
+  write with no held step execution is refused (logged, never fails the
+  command).
+- A platform must add the column before it runs a Voyager build that stamps it:
+  with step claiming on, `Init` fails without it, and with it off nothing
+  reads it.
+
 Voyager does not write `snapshot_rows_errored` or `details`.
 
 ## Step claiming tables (platform-owned)
@@ -248,6 +260,7 @@ CREATE UNIQUE INDEX one_running_per_step
     ON voyager_core.step_execution (migration_id, step) WHERE status = 'running';
 ALTER TABLE voyager_core.migration_state ADD COLUMN step_execution_id bigint;
 ALTER TABLE voyager_core.metadata ADD COLUMN step_execution_id bigint;
+ALTER TABLE voyager_core.table_data_progress ADD COLUMN step_execution_id bigint;
 ```
 
 What Voyager does with them:
@@ -264,8 +277,8 @@ What Voyager does with them:
 - A child process joined to its parent's step execution (internal
   `VOYAGER_STEP_EXECUTION_ID`) only checks the row is `running` and belongs to
   its migration, and stamps its rows. It never inserts, heartbeats or closes it.
-- While an attempt is open, `migration_state` and `metadata` rows carry its
-  id in `step_execution_id`. With step claiming on, a write with no open
+- While an attempt is open, `migration_state`, `metadata` and
+  `table_data_progress` rows carry its id in `step_execution_id`. With step claiming on, a write with no open
   attempt is an error. With it off, the column is NULL and Voyager does not
   name it in its statements.
 
