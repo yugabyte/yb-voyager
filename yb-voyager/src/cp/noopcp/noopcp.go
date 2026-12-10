@@ -81,6 +81,12 @@ func (cp *NoopControlPlane) ChangesExportStarted(changesExportEvent *cp.ChangesE
 func (cp *NoopControlPlane) ChangesExportCompleted(changesExportEvent *cp.ChangesExportCompletedEvent) {
 }
 
+func (cp *NoopControlPlane) ExportCutoverProcessingStarted(event *cp.ExportCutoverProcessingStartedEvent) {
+}
+
+func (cp *NoopControlPlane) ExportCutoverProcessed(event *cp.ExportCutoverProcessedEvent) {
+}
+
 func (cp *NoopControlPlane) ArchiveChangesStarted(archiveChangesEvent *cp.ArchiveChangesStartedEvent) {
 }
 
@@ -120,6 +126,12 @@ func (cp *NoopControlPlane) MigrationEndStarted(migrationEndStartedEvent *cp.Mig
 }
 
 func (cp *NoopControlPlane) ChangesImportCompleted(changesImportEvent *cp.ChangesImportCompletedEvent) {
+}
+
+func (cp *NoopControlPlane) ImportCutoverProcessingStarted(event *cp.ImportCutoverProcessingStartedEvent) {
+}
+
+func (cp *NoopControlPlane) ImportCutoverProcessed(event *cp.ImportCutoverProcessedEvent) {
 }
 
 func (cp *NoopControlPlane) MigrationEnded(migrationEndedEvent *cp.MigrationEndedEvent) {

@@ -32,4 +32,6 @@ var stepForEventType = map[string]string{
 	"IMPORT CHANGES":   controlPlane.STEP_IMPORT_DATA_TO_TARGET,
 	"END MIGRATION":    controlPlane.STEP_END_MIGRATION,
 	"INITIATE CUTOVER": controlPlane.STEP_INITIATE_CUTOVER,
+	"EXPORT CUTOVER":   controlPlane.STEP_EXPORT_DATA_FROM_SOURCE,
+	"IMPORT CUTOVER":   controlPlane.STEP_IMPORT_DATA_TO_TARGET,
 }
