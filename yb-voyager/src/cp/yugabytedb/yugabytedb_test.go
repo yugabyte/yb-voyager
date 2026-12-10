@@ -33,54 +33,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cp "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/yugabytedb/cptest"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 	testcontainers "github.com/yugabyte/yb-voyager/yb-voyager/test/containers"
 	testutils "github.com/yugabyte/yb-voyager/yb-voyager/test/utils"
 )
-
-// controlPlaneSchemaDDL is the schema the control plane owns. Voyager never
-// creates it, so the test sets it up before using the control plane.
-var controlPlaneSchemaDDL = []string{
-	`CREATE SCHEMA voyager_core`,
-	`CREATE TABLE voyager_core.migration_state (
-		id           bigserial PRIMARY KEY,
-		migration_id uuid NOT NULL,
-		name         text NOT NULL,
-		scope        text NOT NULL DEFAULT '',
-		value        boolean NOT NULL DEFAULT true,
-		detail       jsonb,
-		set_at       timestamptz NOT NULL DEFAULT now()
-	)`,
-	`CREATE INDEX migration_state_current_idx
-		ON voyager_core.migration_state (migration_id, name, scope, set_at DESC, id DESC)`,
-	`CREATE TABLE voyager_core.metadata (
-		id              bigserial PRIMARY KEY,
-		migration_id    uuid NOT NULL,
-		kind            text NOT NULL,
-		payload         jsonb NOT NULL,
-		payload_version text NOT NULL,
-		generated_at    timestamptz NOT NULL DEFAULT now()
-	)`,
-	`CREATE INDEX metadata_current_idx
-		ON voyager_core.metadata (migration_id, kind, generated_at DESC, id DESC)`,
-	`CREATE TABLE voyager_core.table_data_progress (
-		migration_id            uuid NOT NULL,
-		db_role                 text NOT NULL,
-		direction               text NOT NULL,
-		schema_name             text NOT NULL,
-		table_name              text NOT NULL,
-		status                  text NOT NULL DEFAULT 'not_started',
-		snapshot_rows_estimated bigint,
-		snapshot_rows           bigint NOT NULL DEFAULT 0,
-		snapshot_rows_errored   bigint NOT NULL DEFAULT 0,
-		cdc_inserts             bigint NOT NULL DEFAULT 0,
-		cdc_updates             bigint NOT NULL DEFAULT 0,
-		cdc_deletes             bigint NOT NULL DEFAULT 0,
-		details                 jsonb,
-		updated_at              timestamptz NOT NULL DEFAULT now(),
-		PRIMARY KEY (migration_id, db_role, direction, schema_name, table_name)
-	)`,
-}
 
 // The tests share one YugabyteDB container, so none of them may terminate it.
 func TestMain(m *testing.M) {
@@ -116,7 +73,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 	assert.NoError(t, err)
 	assert.Equal(t, 0, schemaCount, "control plane must not create its schema")
 
-	for _, ddl := range controlPlaneSchemaDDL {
+	for _, ddl := range cptest.ControlPlaneSchemaDDL {
 		_, err = db.Exec(ddl)
 		require.NoError(t, err, "Failed to create control plane schema: %s", ddl)
 	}

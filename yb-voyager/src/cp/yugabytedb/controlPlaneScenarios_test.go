@@ -20,7 +20,6 @@ package yugabytedb
 import (
 	"context"
 	"database/sql"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +27,6 @@ import (
 	"sort"
 	"strings"
 	"testing"
-	"text/tabwriter"
 	"time"
 
 	"github.com/google/uuid"
@@ -37,13 +35,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	cp "github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/yugabytedb/cptest"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 	testcontainers "github.com/yugabyte/yb-voyager/yb-voyager/test/containers"
 	testutils "github.com/yugabyte/yb-voyager/yb-voyager/test/utils"
 )
-
-//go:embed timeline.sql
-var scTimelineSQL string
 
 // TestControlPlaneScenarios drives the yugabytedb control plane only through
 // cp.ControlPlane, one instance per command as cmd creates it (Init, ClaimStep,
@@ -71,10 +67,7 @@ func TestControlPlaneScenarios(t *testing.T) {
 	require.NoError(t, err)
 	defer db.Close()
 	require.NoError(t, testutils.WaitForDBToBeReady(db))
-	for _, ddl := range append(append([]string{}, controlPlaneSchemaDDL...), stepClaimSchemaDDL...) {
-		_, err = db.Exec(ddl)
-		require.NoError(t, err, ddl)
-	}
+	require.NoError(t, cptest.CreateSchema(db))
 
 	t.Setenv(DB_CONN_STRING_ENV_VAR, dsnURL.String())
 	t.Setenv(OPERATION_ID_ENV_VAR, "")
@@ -116,13 +109,8 @@ func newScenario(t *testing.T, db *sql.DB) *scenario {
 
 // plan registers an operation of the migration with the given planned steps.
 func (s *scenario) plan(steps ...string) uuid.UUID {
-	id := uuid.New()
-	_, err := s.db.Exec(`INSERT INTO voyager_core.operation (id, migration_id) VALUES ($1, $2)`, id, s.migrationID)
+	id, err := cptest.PlanOperation(s.db, s.migrationID, steps...)
 	require.NoError(s.t, err)
-	for i, step := range steps {
-		_, err := s.db.Exec(`INSERT INTO voyager_core.operation_step (operation_id, step, ordinal) VALUES ($1, $2, $3)`, id, step, i)
-		require.NoError(s.t, err)
-	}
 	return id
 }
 
@@ -390,38 +378,9 @@ func (s *scenario) rejectEntry(name string) {
 
 // scTimeline renders timeline.sql for a migration, one table per query.
 func scTimeline(t *testing.T, db *sql.DB, migrationID uuid.UUID) string {
-	var out strings.Builder
-	for _, block := range strings.Split(scTimelineSQL, `\echo `)[1:] {
-		title, query, _ := strings.Cut(block, "\n")
-		query = strings.TrimSuffix(strings.TrimSpace(query), ";")
-		out.WriteString("\n== " + title + " ==\n")
-		rows, err := db.Query(query, migrationID)
-		if err != nil {
-			out.WriteString(err.Error() + "\n")
-			continue
-		}
-		columns, err := rows.Columns()
-		require.NoError(t, err)
-		w := tabwriter.NewWriter(&out, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, strings.Join(columns, "\t"))
-		values := make([]sql.NullString, len(columns))
-		pointers := make([]any, len(columns))
-		for i := range values {
-			pointers[i] = &values[i]
-		}
-		for rows.Next() {
-			require.NoError(t, rows.Scan(pointers...))
-			cells := make([]string, len(values))
-			for i, v := range values {
-				cells[i] = v.String
-			}
-			fmt.Fprintln(w, strings.Join(cells, "\t"))
-		}
-		require.NoError(t, rows.Err())
-		rows.Close()
-		require.NoError(t, w.Flush())
-	}
-	return out.String()
+	out, err := cptest.Timeline(db, migrationID)
+	require.NoError(t, err)
+	return out
 }
 
 // ---- scenarios ----
