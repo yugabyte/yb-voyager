@@ -304,6 +304,19 @@ func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.F
 	cp.ImportSchemaCompleted(finalizeSchemaEvent.AsImportSchemaCompletedEvent())
 }
 
+// yugabyted never received live export events.
+func (cp *YugabyteD) ChangesExportStarted(changesExportEvent *controlPlane.ChangesExportStartedEvent) {
+}
+
+func (cp *YugabyteD) ChangesExportCompleted(changesExportEvent *controlPlane.ChangesExportCompletedEvent) {
+}
+
+func (cp *YugabyteD) CutoverExportProcessingStarted(event *controlPlane.CutoverExportProcessingStartedEvent) {
+}
+
+func (cp *YugabyteD) CutoverExportProcessed(event *controlPlane.CutoverExportProcessedEvent) {
+}
+
 // yugabyted has no archive changes phase; it never received these events.
 func (cp *YugabyteD) ArchiveChangesStarted(archiveChangesEvent *controlPlane.ArchiveChangesStartedEvent) {
 }
@@ -317,6 +330,20 @@ func (cp *YugabyteD) SnapshotImportStarted(snapshotImportEvent *controlPlane.Sna
 
 func (cp *YugabyteD) SnapshotImportCompleted(snapshotImportEvent *controlPlane.SnapshotImportCompletedEvent) {
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, "COMPLETED", "")
+}
+
+// yugabyted never received a streaming-start event for a live import; it still
+// gets SnapshotImportStarted/Completed as before.
+func (cp *YugabyteD) ChangesImportStarted(changesImportEvent *controlPlane.ChangesImportStartedEvent) {
+}
+
+func (cp *YugabyteD) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
+}
+
+func (cp *YugabyteD) CutoverImportProcessingStarted(event *controlPlane.CutoverImportProcessingStartedEvent) {
+}
+
+func (cp *YugabyteD) CutoverImportProcessed(event *controlPlane.CutoverImportProcessedEvent) {
 }
 
 func (cp *YugabyteD) UpdateImportedRowCount(

@@ -174,6 +174,15 @@ var importDataToTargetCmd = &cobra.Command{
 	Run: importDataCmd.Run,
 }
 
+// The previous run processed cutover but its done entries may not have been
+// written. Re-send them before exiting. Finalize waits for them, since ErrExit
+// exits without sending queued events.
+func resendCutoverImportDoneEntries() {
+	sendChangesImportCompletedEvent()
+	sendCutoverImportProcessedEvent()
+	controlPlane.Finalize()
+}
+
 func handleCutoverAlreadyProcessedForImportData() {
 	//If cutover is already processed by this command and the cutover for the respective flow is completed then exit
 	cutoverAlreadyProcessed := isCutoverAlreadyProcessed(importerRole)
@@ -183,6 +192,7 @@ func handleCutoverAlreadyProcessedForImportData() {
 	switch importerRole {
 	case TARGET_DB_IMPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
+			resendCutoverImportDoneEntries()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case SOURCE_REPLICA_DB_IMPORTER_ROLE:
@@ -313,8 +323,11 @@ func importDataCommandFn(cmd *cobra.Command, args []string) {
 
 func sendImportDataPayloadToCallhomeAndControlPlane() {
 	//send callhome / control plane payload before starting export data from target
-	importDataCompletedEvent := createSnapshotImportCompletedEvent()
-	controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
+	// Offline: done only after post-snapshot processing. Live sent it when the
+	// snapshot load finished.
+	if !changeStreamingIsEnabled(importType) {
+		sendSnapshotImportCompletedEvent()
+	}
 	packAndSendImportDataToTargetPayload(COMPLETE, nil)
 }
 
@@ -1226,9 +1239,11 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 		utils.ErrExit("Failed to initialize error policy and error handler: %w", err)
 	}
 
-	if importerRole == TARGET_DB_IMPORTER_ROLE {
-		importDataStartEvent := createSnapshotImportStartedEvent()
-		controlPlane.SnapshotImportStarted(&importDataStartEvent)
+	// Decided before the snapshot import changes the file states it reads.
+	sendSnapshotEvents := importerRole == TARGET_DB_IMPORTER_ROLE &&
+		snapshotImportEventsAreSent(importType, bool(startClean), importFileTasks, NewImportDataState(exportDir).GetFileImportState)
+	if sendSnapshotEvents {
+		sendSnapshotImportStartedEvent()
 	}
 	err = updateTargetConfInMigrationStatus()
 	if err != nil {
@@ -1310,6 +1325,10 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 			utils.ErrExit("failed to import snapshot data: %w", err)
 		}
 		utils.PrintAndLogf("snapshot data import complete\n\n")
+		// Live: the snapshot is done here; what follows is the changes phase.
+		if sendSnapshotEvents && changeStreamingIsEnabled(importType) {
+			sendSnapshotImportCompletedEvent()
+		}
 	}
 
 	if changeStreamingIsEnabled(importType) {
@@ -1388,6 +1407,7 @@ func postCutoverProcessing(importTableList []sqlname.NameTuple) error {
 		injectCutoverToSourceImporterPostMarkProcessed()
 	}
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
+		sendCutoverImportProcessedEvent()
 		injectCutoverToTargetImporterPostMarkProcessed()
 	}
 
@@ -2477,6 +2497,77 @@ func createSnapshotImportCompletedEvent() cp.SnapshotImportCompletedEvent {
 	result := cp.SnapshotImportCompletedEvent{}
 	initBaseTargetEvent(&result.BaseEvent, "IMPORT DATA")
 	return result
+}
+
+func sendSnapshotImportStartedEvent() {
+	event := createSnapshotImportStartedEvent()
+	controlPlane.SnapshotImportStarted(&event)
+}
+
+func sendSnapshotImportCompletedEvent() {
+	event := createSnapshotImportCompletedEvent()
+	controlPlane.SnapshotImportCompleted(&event)
+}
+
+// False for a live import with no snapshot to import this run: changes only, or a
+// resume without --start-clean whose every task is already completed
+// (importSnapshotData classifies the tasks the same way). Offline imports, and
+// a state that can't be read, send them as before.
+func snapshotImportEventsAreSent(importType string, startClean bool, tasks []*ImportFileTask,
+	fileImportState func(filePath string, tableNameTup sqlname.NameTuple) (FileImportState, error)) bool {
+	if !changeStreamingIsEnabled(importType) {
+		return true
+	}
+	if importType == CHANGES_ONLY {
+		return false
+	}
+	if startClean || len(tasks) == 0 {
+		return true
+	}
+	for _, task := range tasks {
+		state, err := fileImportState(task.FilePath, task.TableNameTup)
+		if err != nil {
+			log.Warnf("reporting the snapshot import start to the control plane: %v", err)
+			return true
+		}
+		if state != FILE_IMPORT_COMPLETED && state != FILE_IMPORT_COMPLETED_WITH_ERRORS {
+			return true
+		}
+	}
+	return false
+}
+
+// Sent each time a live import to target starts streaming, a resume included, so
+// a resume restores data.changes_import_started if the first run's write was lost.
+func sendChangesImportStartedEvent() {
+	event := cp.ChangesImportStartedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
+	controlPlane.ChangesImportStarted(&event)
+}
+
+// Sent when a resumed import finds cutover to target already processed, which
+// repairs a first write that was lost. Normally data.changes_imported is
+// written by sendCutoverImportProcessingStartedEvent.
+func sendChangesImportCompletedEvent() {
+	event := cp.ChangesImportCompletedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CHANGES")
+	controlPlane.ChangesImportCompleted(&event)
+}
+
+// Sent when the target importer detects cutover to target, and again on a
+// resume that finds it detected but not processed.
+func sendCutoverImportProcessingStartedEvent() {
+	event := cp.CutoverImportProcessingStartedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CUTOVER")
+	controlPlane.CutoverImportProcessingStarted(&event)
+}
+
+// Sent after the target importer marks cutover to target processed, and again
+// when a resumed import finds it already processed.
+func sendCutoverImportProcessedEvent() {
+	event := cp.CutoverImportProcessedEvent{}
+	initBaseTargetEvent(&event.BaseEvent, "IMPORT CUTOVER")
+	controlPlane.CutoverImportProcessed(&event)
 }
 
 // createInitialImportDataTableMetrics sets table-scope metrics (totals, expected

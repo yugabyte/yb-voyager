@@ -58,8 +58,7 @@ its newest row per `(migration_id, name, scope)`, ordered by `set_at`, then
 `id`. `id` alone is not enough: sequence values are handed out in cached blocks
 per session, so they do not follow write order.
 
-In an offline migration, each command sets one entry when it starts and one
-when it completes:
+Each command sets one entry when its phase starts and one when it completes:
 
 | Command | Started entry | Done entry |
 |---|---|---|
@@ -71,9 +70,66 @@ when it completes:
 | import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
 | archive changes | `archive_changes.started` | `archive_changes.completed` |
+| export data, live (source exporter) | `data.changes_export_started` | `data.changes_exported` |
+| import data, live (target importer) | `data.changes_import_started` | `data.changes_imported` |
+| cutover to target, export data (source exporter) | `cutover.export_processing_started` | `cutover.export_processed` |
+| cutover to target, import data (target importer) | `cutover.import_processing_started` | `cutover.import_processed` |
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
+
+A live `export data` (`--export-type snapshot-and-changes`) writes these
+entries:
+
+- PostgreSQL: the snapshot entries bracket the pg_dump snapshot, as offline.
+  `data.changes_export_started` is written when Debezium starts streaming.
+- Other sources (Debezium takes the snapshot): only
+  `data.changes_export_started` is written, when Debezium starts streaming.
+  Their snapshot is not reported yet.
+- `--export-type changes-only` writes only `data.changes_export_started`.
+- A resumed export (no `--start-clean`) is already streaming. It re-writes
+  `data.changes_export_started`, which is already true.
+- Cutover to target: when the source exporter detects it, one statement
+  writes `cutover.export_processing_started` and `data.changes_exported`, and
+  unsets `cutover.export_processed` if it is currently true. After the slot
+  and publication are dropped and the exporter has marked cutover processed,
+  `cutover.export_processed` is written.
+- A resume that finds cutover detected but not processed re-sends the
+  detected statement, then writes `cutover.export_processed` when it marks
+  cutover processed.
+- A re-run that finds cutover already processed re-sends only the done entries
+  (`data.changes_exported`, `cutover.export_processed`), which is a no-op when
+  they are already true.
+- Only the source exporter writes these; `export data from target` does not.
+
+A live `import data` (`--export-type snapshot-and-changes`) writes these
+entries:
+
+- The snapshot entries bracket the snapshot load, as offline:
+  `data.snapshot_import_started` when it starts and `data.snapshot_imported`
+  when it finishes. A run that imports no snapshot data writes neither.
+- `data.changes_import_started` is written when streaming starts.
+- `--export-type changes-only` writes only `data.changes_import_started`.
+- A resumed import (no `--start-clean`) whose snapshot is already loaded
+  writes no snapshot entries. It re-writes `data.changes_import_started`, which
+  is already true.
+- Cutover to target: when the target importer detects it, one statement
+  writes `cutover.import_processing_started` and `data.changes_imported`, and
+  unsets `cutover.import_processed` if it is currently true.
+  `cutover.import_processed` is written after post-cutover processing and the
+  importer's own mark, before it waits for the exporter.
+- A resume that finds cutover detected but not processed re-sends the
+  detected statement, then writes `cutover.import_processed` when it marks
+  cutover processed.
+- A re-run that finds cutover already processed re-sends only the done entries
+  (`data.changes_imported`, `cutover.import_processed`), which is a no-op when
+  they are already true.
+- Only the target importer writes these; `import data to source` and
+  `import data to source-replica` do not.
+
+Both writes of a command carry the step execution of the command. Cutover to
+target is complete when both `cutover.export_processed` and
+`cutover.import_processed` are set.
 
 `archive changes` runs during a live migration. It writes its started entry
 when archiving begins and its done entry once every pending change is archived,

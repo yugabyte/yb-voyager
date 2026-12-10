@@ -35,6 +35,7 @@ import (
 	"golang.org/x/exp/slices"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/config"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/datafile"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/dbzm"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/errs"
@@ -651,6 +652,7 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 			if err != nil {
 				utils.ErrExit("failed to update migration status record: %w", err)
 			}
+			sendChangesExportStartedEvent()
 		}
 
 		utils.PrintAndLogfInfo("streaming changes to a local queue file...")
@@ -660,6 +662,39 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 		}
 	}
 	return true, nil
+}
+
+// Sent each time a live source export starts streaming, a resume included, so a
+// resume restores data.changes_export_started if the first run's write was lost.
+func sendChangesExportStartedEvent() {
+	event := cp.ChangesExportStartedEvent{}
+	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
+	controlPlane.ChangesExportStarted(&event)
+}
+
+// Sent when a resumed export finds cutover to target already processed, which
+// repairs a first write that was lost. Normally data.changes_exported is
+// written by sendCutoverExportProcessingStartedEvent.
+func sendChangesExportCompletedEvent() {
+	event := cp.ChangesExportCompletedEvent{}
+	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
+	controlPlane.ChangesExportCompleted(&event)
+}
+
+// Sent when the source exporter detects cutover to target, and again on a
+// resume that finds it detected but not processed.
+func sendCutoverExportProcessingStartedEvent() {
+	event := cp.CutoverExportProcessingStartedEvent{}
+	initBaseSourceEvent(&event.BaseEvent, "EXPORT CUTOVER")
+	controlPlane.CutoverExportProcessingStarted(&event)
+}
+
+// Sent after the source exporter marks cutover to target processed, and again
+// when a resumed export finds it already processed.
+func sendCutoverExportProcessedEvent() {
+	event := cp.CutoverExportProcessedEvent{}
+	initBaseSourceEvent(&event.BaseEvent, "EXPORT CUTOVER")
+	controlPlane.CutoverExportProcessed(&event)
 }
 
 func isTargetDBExporter(exporterRole string) bool {

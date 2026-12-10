@@ -432,6 +432,19 @@ func (ybaeon *YBAeon) FinalizeSchemaCompleted(event *controlPlane.FinalizeSchema
 	ybaeon.ImportSchemaCompleted(event.AsImportSchemaCompletedEvent())
 }
 
+// ybaeon never received live export events.
+func (ybaeon *YBAeon) ChangesExportStarted(event *controlPlane.ChangesExportStartedEvent) {
+}
+
+func (ybaeon *YBAeon) ChangesExportCompleted(event *controlPlane.ChangesExportCompletedEvent) {
+}
+
+func (ybaeon *YBAeon) CutoverExportProcessingStarted(event *controlPlane.CutoverExportProcessingStartedEvent) {
+}
+
+func (ybaeon *YBAeon) CutoverExportProcessed(event *controlPlane.CutoverExportProcessedEvent) {
+}
+
 // ybaeon has no archive changes phase; it never received these events.
 func (ybaeon *YBAeon) ArchiveChangesStarted(event *controlPlane.ArchiveChangesStartedEvent) {
 }
@@ -445,6 +458,20 @@ func (ybaeon *YBAeon) SnapshotImportStarted(event *controlPlane.SnapshotImportSt
 
 func (ybaeon *YBAeon) SnapshotImportCompleted(event *controlPlane.SnapshotImportCompletedEvent) {
 	ybaeon.createAndSendEvent(&event.BaseEvent, "COMPLETED", nil)
+}
+
+// ybaeon never received a streaming-start event for a live import; it still
+// gets SnapshotImportStarted/Completed as before.
+func (ybaeon *YBAeon) ChangesImportStarted(event *controlPlane.ChangesImportStartedEvent) {
+}
+
+func (ybaeon *YBAeon) ChangesImportCompleted(event *controlPlane.ChangesImportCompletedEvent) {
+}
+
+func (ybaeon *YBAeon) CutoverImportProcessingStarted(event *controlPlane.CutoverImportProcessingStartedEvent) {
+}
+
+func (ybaeon *YBAeon) CutoverImportProcessed(event *controlPlane.CutoverImportProcessedEvent) {
 }
 
 func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImportedRowCountEvent) {

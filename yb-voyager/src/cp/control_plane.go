@@ -80,6 +80,16 @@ type ControlPlane interface {
 	UpdateExportedRowCount([]*UpdateExportedRowCountEvent)
 	SnapshotExportCompleted(*SnapshotExportCompletedEvent)
 
+	// Live export only; sent when streaming starts.
+	ChangesExportStarted(*ChangesExportStartedEvent)
+	// Source exporter only; sent on a resume that finds cutover already processed.
+	ChangesExportCompleted(*ChangesExportCompletedEvent)
+	// Source exporter only; sent when cutover to target is detected. Also records
+	// the changes export as done, in the same write.
+	CutoverExportProcessingStarted(*CutoverExportProcessingStartedEvent)
+	// Source exporter only; sent once cutover to target has been processed.
+	CutoverExportProcessed(*CutoverExportProcessedEvent)
+
 	ImportSchemaStarted(*ImportSchemaStartedEvent)
 	ImportSchemaCompleted(*ImportSchemaCompletedEvent)
 
@@ -93,6 +103,16 @@ type ControlPlane interface {
 	SnapshotImportStarted(*SnapshotImportStartedEvent)
 	UpdateImportedRowCount([]*UpdateImportedRowCountEvent)
 	SnapshotImportCompleted(*SnapshotImportCompletedEvent)
+
+	// Live import to target only.
+	ChangesImportStarted(*ChangesImportStartedEvent)
+	// Target importer only; sent on a resume that finds cutover already processed.
+	ChangesImportCompleted(*ChangesImportCompletedEvent)
+	// Target importer only; sent when cutover to target is detected. Also records
+	// the changes import as done, in the same write.
+	CutoverImportProcessingStarted(*CutoverImportProcessingStartedEvent)
+	// Target importer only; sent once cutover to target has been processed.
+	CutoverImportProcessed(*CutoverImportProcessedEvent)
 
 	MigrationEnded(*MigrationEndedEvent)
 
@@ -232,6 +252,26 @@ type SnapshotExportCompletedEvent struct {
 	BaseEvent
 }
 
+// Sent when a live export starts streaming changes.
+type ChangesExportStartedEvent struct {
+	BaseEvent
+}
+
+// Sent on a resume that finds cutover to target already processed.
+type ChangesExportCompletedEvent struct {
+	BaseEvent
+}
+
+// Sent when the source exporter detects cutover to target.
+type CutoverExportProcessingStartedEvent struct {
+	BaseEvent
+}
+
+// Sent when the source exporter has processed cutover to target.
+type CutoverExportProcessedEvent struct {
+	BaseEvent
+}
+
 type ImportSchemaStartedEvent struct {
 	BaseEvent
 }
@@ -279,6 +319,26 @@ type UpdateImportedRowCountEvent struct {
 }
 
 type SnapshotImportCompletedEvent struct {
+	BaseEvent
+}
+
+// Sent when a live import starts streaming changes.
+type ChangesImportStartedEvent struct {
+	BaseEvent
+}
+
+// Sent on a resume that finds cutover to target already processed.
+type ChangesImportCompletedEvent struct {
+	BaseEvent
+}
+
+// Sent when the target importer detects cutover to target.
+type CutoverImportProcessingStartedEvent struct {
+	BaseEvent
+}
+
+// Sent when the target importer has processed cutover to target.
+type CutoverImportProcessedEvent struct {
 	BaseEvent
 }
 

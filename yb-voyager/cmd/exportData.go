@@ -168,6 +168,7 @@ func handleCutoverAlreadyProcessedForExportData() {
 	switch exporterRole {
 	case SOURCE_DB_EXPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
+			resendCutoverExportDoneEntries()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case TARGET_DB_EXPORTER_FF_ROLE:
@@ -185,6 +186,16 @@ func handleCutoverAlreadyProcessedForExportData() {
 	//If cutover is not completed then start further commands after current export data
 	startFurtherCommandsAfterCurrentExportData()
 }
+
+// The previous run processed cutover but its done entries may not have been
+// written. Re-send them before exiting. Finalize waits for them, since ErrExit
+// exits without sending queued events.
+func resendCutoverExportDoneEntries() {
+	sendChangesExportCompletedEvent()
+	sendCutoverExportProcessedEvent()
+	controlPlane.Finalize()
+}
+
 func startFurtherCommandsAfterCurrentExportData() {
 	//Fallback import data to source command after export data from source
 	startFallBackSetupIfRequired()
@@ -957,6 +968,7 @@ func exportData() (failure error) {
 				injectCutoverToSourceExporterPostMarkProcessed()
 			}
 			if exporterRole == SOURCE_DB_EXPORTER_ROLE {
+				sendCutoverExportProcessedEvent()
 				injectCutoverToTargetExporterPostMarkProcessed()
 			}
 
@@ -993,6 +1005,7 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	}
 	if ok {
 		utils.PrintAndLogf("Cutover already initiated, skipping export data")
+		sendCutoverExportProcessingStartedIfLiveSourceExport()
 		return nil
 	}
 
@@ -1015,8 +1028,17 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	if err != nil {
 		return fmt.Errorf("failed to update cutover detected flag: %w", err)
 	}
+	sendCutoverExportProcessingStartedIfLiveSourceExport()
 	injectAfterCompletingDebezium()
 	return nil
+}
+
+// The detected flag is also set when a snapshot-only Debezium export ends, so
+// this is limited to a live export.
+func sendCutoverExportProcessingStartedIfLiveSourceExport() {
+	if exporterRole == SOURCE_DB_EXPORTER_ROLE && changeStreamingIsEnabled(exportType) {
+		sendCutoverExportProcessingStartedEvent()
+	}
 }
 
 func updateCutoverDetectedFlag(exporterRole string) error {
@@ -2049,7 +2071,6 @@ func exportDataOffline(ctx context.Context, cancel context.CancelFunc, finalTabl
 	}
 	displayExportedRowCountSnapshot(false)
 
-	// YDB control plane is only implemented for offline migration as of now
 	if exporterRole == SOURCE_DB_EXPORTER_ROLE {
 		exportDataCompleteEvent := createSnapshotExportCompletedEvent()
 		controlPlane.SnapshotExportCompleted(&exportDataCompleteEvent)
