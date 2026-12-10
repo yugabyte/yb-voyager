@@ -436,6 +436,9 @@ func (ybaeon *YBAeon) FinalizeSchemaCompleted(event *controlPlane.FinalizeSchema
 func (ybaeon *YBAeon) ChangesExportStarted(event *controlPlane.ChangesExportStartedEvent) {
 }
 
+func (ybaeon *YBAeon) ChangesExportCompleted(event *controlPlane.ChangesExportCompletedEvent) {
+}
+
 // ybaeon has no archive changes phase; it never received these events.
 func (ybaeon *YBAeon) ArchiveChangesStarted(event *controlPlane.ArchiveChangesStartedEvent) {
 }
@@ -463,6 +466,9 @@ func (ybaeon *YBAeon) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEvent
 
 func (ybaeon *YBAeon) WantsCDCEventCounts() bool {
 	return false
+}
+
+func (ybaeon *YBAeon) ChangesImportCompleted(event *controlPlane.ChangesImportCompletedEvent) {
 }
 
 func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImportedRowCountEvent) {

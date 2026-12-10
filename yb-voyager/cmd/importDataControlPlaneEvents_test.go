@@ -38,6 +38,29 @@ func (r *liveImportEventRecorder) ChangesImportStarted(e *cp.ChangesImportStarte
 	r.events = append(r.events, *e)
 }
 
+type liveImportCompletedRecorder struct {
+	*noopcp.NoopControlPlane
+	events []cp.ChangesImportCompletedEvent
+}
+
+func (r *liveImportCompletedRecorder) ChangesImportCompleted(e *cp.ChangesImportCompletedEvent) {
+	r.events = append(r.events, *e)
+}
+
+func TestChangesImportCompletedEvent(t *testing.T) {
+	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
+	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
+	recorder := &liveImportCompletedRecorder{NoopControlPlane: noopcp.New()}
+	controlPlane = recorder
+	migrationUUID = uuid.New()
+
+	sendChangesImportCompletedEvent()
+
+	assert.Len(t, recorder.events, 1)
+	assert.Equal(t, "IMPORT CHANGES", recorder.events[0].EventType)
+	assert.Equal(t, migrationUUID, recorder.events[0].MigrationUUID)
+}
+
 func TestChangesImportStartedEvent(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })

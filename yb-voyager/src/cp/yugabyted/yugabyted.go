@@ -308,6 +308,9 @@ func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.F
 func (cp *YugabyteD) ChangesExportStarted(changesExportEvent *controlPlane.ChangesExportStartedEvent) {
 }
 
+func (cp *YugabyteD) ChangesExportCompleted(changesExportEvent *controlPlane.ChangesExportCompletedEvent) {
+}
+
 // yugabyted has no archive changes phase; it never received these events.
 func (cp *YugabyteD) ArchiveChangesStarted(archiveChangesEvent *controlPlane.ArchiveChangesStartedEvent) {
 }
@@ -335,6 +338,9 @@ func (cp *YugabyteD) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventC
 
 func (cp *YugabyteD) WantsCDCEventCounts() bool {
 	return false
+}
+
+func (cp *YugabyteD) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
 }
 
 func (cp *YugabyteD) UpdateImportedRowCount(

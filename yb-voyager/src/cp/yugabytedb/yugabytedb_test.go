@@ -357,6 +357,36 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 		assert.Equal(t, "data.changes_import_started", names)
 	})
 
+	t.Run("live changes completion writes the done entries and a re-send leaves them true", func(t *testing.T) {
+		liveUUID := uuid.New()
+		exportChanges := cp.BaseEvent{EventType: "EXPORT CHANGES", MigrationUUID: liveUUID}
+		importChanges := cp.BaseEvent{EventType: "IMPORT CHANGES", MigrationUUID: liveUUID}
+		current := func() string {
+			var current string
+			err := db.QueryRow(`SELECT coalesce(string_agg(name || '=' || value::text, ',' ORDER BY name COLLATE "C"), '') FROM (
+					SELECT DISTINCT ON (name) name, value FROM voyager_core.migration_state
+					WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
+			require.NoError(t, err)
+			return current
+		}
+		controlPlane.ChangesExportStarted(&cp.ChangesExportStartedEvent{BaseEvent: exportChanges})
+		controlPlane.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: importChanges})
+		flush()
+		controlPlane.ChangesExportCompleted(&cp.ChangesExportCompletedEvent{BaseEvent: exportChanges})
+		flush()
+		assert.Equal(t, "data.changes_export_started=true,data.changes_exported=true,data.changes_import_started=true", current())
+		controlPlane.ChangesImportCompleted(&cp.ChangesImportCompletedEvent{BaseEvent: importChanges})
+		flush()
+		want := "data.changes_export_started=true,data.changes_exported=true," +
+			"data.changes_import_started=true,data.changes_imported=true"
+		assert.Equal(t, want, current())
+		// a resumed command that finds cutover already processed sends the events again
+		controlPlane.ChangesExportCompleted(&cp.ChangesExportCompletedEvent{BaseEvent: exportChanges})
+		controlPlane.ChangesImportCompleted(&cp.ChangesImportCompletedEvent{BaseEvent: importChanges})
+		flush()
+		assert.Equal(t, want, current())
+	})
+
 	t.Run("finalize leaves the import schema entries alone", func(t *testing.T) {
 		finalizeUUID := uuid.New()
 		for _, eventType := range []string{"IMPORT SCHEMA", "FINALIZE SCHEMA", "FINALIZE SCHEMA"} {
