@@ -673,6 +673,14 @@ func sendChangesExportStartedEvent() {
 	controlPlane.ChangesExportStarted(&event)
 }
 
+// Sent after cutover to target is processed, and again when a resumed export
+// finds it already processed, which repairs a first write that was lost.
+func sendChangesExportCompletedEvent() {
+	event := cp.ChangesExportCompletedEvent{}
+	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
+	controlPlane.ChangesExportCompleted(&event)
+}
+
 func isTargetDBExporter(exporterRole string) bool {
 	return exporterRole == TARGET_DB_EXPORTER_FF_ROLE || exporterRole == TARGET_DB_EXPORTER_FB_ROLE
 }

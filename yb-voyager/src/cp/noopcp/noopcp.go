@@ -78,6 +78,9 @@ func (cp *NoopControlPlane) FinalizeSchemaCompleted(finalizeSchemaEvent *cp.Fina
 func (cp *NoopControlPlane) ChangesExportStarted(changesExportEvent *cp.ChangesExportStartedEvent) {
 }
 
+func (cp *NoopControlPlane) ChangesExportCompleted(changesExportEvent *cp.ChangesExportCompletedEvent) {
+}
+
 func (cp *NoopControlPlane) ArchiveChangesStarted(archiveChangesEvent *cp.ArchiveChangesStartedEvent) {
 }
 
@@ -95,6 +98,9 @@ func (cp *NoopControlPlane) SnapshotImportCompleted(snapshotImportEvent *cp.Snap
 }
 
 func (cp *NoopControlPlane) ChangesImportStarted(changesImportEvent *cp.ChangesImportStartedEvent) {
+}
+
+func (cp *NoopControlPlane) ChangesImportCompleted(changesImportEvent *cp.ChangesImportCompletedEvent) {
 }
 
 func (cp *NoopControlPlane) MigrationEnded(migrationEndedEvent *cp.MigrationEndedEvent) {

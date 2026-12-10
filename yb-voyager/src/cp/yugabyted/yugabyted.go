@@ -308,6 +308,9 @@ func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.F
 func (cp *YugabyteD) ChangesExportStarted(changesExportEvent *controlPlane.ChangesExportStartedEvent) {
 }
 
+func (cp *YugabyteD) ChangesExportCompleted(changesExportEvent *controlPlane.ChangesExportCompletedEvent) {
+}
+
 // yugabyted has no archive changes phase; it never received these events.
 func (cp *YugabyteD) ArchiveChangesStarted(archiveChangesEvent *controlPlane.ArchiveChangesStartedEvent) {
 }
@@ -326,6 +329,9 @@ func (cp *YugabyteD) SnapshotImportCompleted(snapshotImportEvent *controlPlane.S
 // yugabyted never received a streaming-start event for a live import; it still
 // gets SnapshotImportStarted/Completed as before.
 func (cp *YugabyteD) ChangesImportStarted(changesImportEvent *controlPlane.ChangesImportStartedEvent) {
+}
+
+func (cp *YugabyteD) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
 }
 
 func (cp *YugabyteD) UpdateImportedRowCount(
