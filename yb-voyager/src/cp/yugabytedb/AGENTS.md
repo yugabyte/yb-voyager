@@ -65,9 +65,10 @@ Full design: `design-specs/cp-step-claiming.md`.
   ```
 
 - `src/testlivemigration/live_migration_control_plane_integration_test.go`
-  runs a live migration as real commands (export data, import data, archive
-  changes, initiate cutover to target, end migration), each with its
-  operation's `VOYAGER_OPERATION_ID`, and asserts the same tables. It needs
+  runs a live migration without fall-back as real commands (export data,
+  import data, archive changes, initiate cutover to target, end migration),
+  each with its operation's `VOYAGER_OPERATION_ID`, and asserts the same
+  tables. It needs
   what every live migration test needs: Docker, `yb-voyager` built from this
   tree first on `PATH`, a Debezium dist, and a `pg_dump` no older than the
   source container's PostgreSQL:

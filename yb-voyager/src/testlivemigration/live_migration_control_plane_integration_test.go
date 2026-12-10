@@ -245,12 +245,13 @@ func TestLiveMigrationWithYugabyteDBControlPlaneAndStepClaiming(t *testing.T) {
 	// One statement each: detecting cutover completes the changes phase.
 	assert.Equal(t, byName["cutover.export_processing_started"].SetAt, byName["data.changes_exported"].SetAt)
 	assert.Equal(t, byName["cutover.import_processing_started"].SetAt, byName["data.changes_imported"].SetAt)
+	// Only pairs one process writes in order, or that a process exit
+	// separates: the initiate command's cutover.initiated races the
+	// exporter's and importer's detection of the request.
 	for _, order := range [][2]string{
 		{"data.snapshot_exported", "data.changes_export_started"},
 		{"data.snapshot_imported", "data.changes_import_started"},
 		{"cutover.initiate_started", "cutover.initiated"},
-		{"cutover.initiated", "cutover.export_processing_started"},
-		{"cutover.initiated", "cutover.import_processing_started"},
 		{"cutover.export_processing_started", "cutover.export_processed"},
 		{"cutover.import_processing_started", "cutover.import_processed"},
 		{"cutover.import_processed", "migration.end_started"},
