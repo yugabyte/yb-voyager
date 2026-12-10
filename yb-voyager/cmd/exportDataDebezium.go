@@ -674,7 +674,7 @@ func sendChangesExportStartedEvent() {
 
 // Sent when a resumed export finds cutover to target already processed, which
 // repairs a first write that was lost. Normally data.changes_exported is
-// written by sendExportCutoverProcessingStartedEvent.
+// written by sendCutoverExportProcessingStartedEvent.
 func sendChangesExportCompletedEvent() {
 	event := cp.ChangesExportCompletedEvent{}
 	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
@@ -683,18 +683,18 @@ func sendChangesExportCompletedEvent() {
 
 // Sent when the source exporter detects cutover to target, and again on a
 // resume that finds it detected but not processed.
-func sendExportCutoverProcessingStartedEvent() {
-	event := cp.ExportCutoverProcessingStartedEvent{}
+func sendCutoverExportProcessingStartedEvent() {
+	event := cp.CutoverExportProcessingStartedEvent{}
 	initBaseSourceEvent(&event.BaseEvent, "EXPORT CUTOVER")
-	controlPlane.ExportCutoverProcessingStarted(&event)
+	controlPlane.CutoverExportProcessingStarted(&event)
 }
 
 // Sent after the source exporter marks cutover to target processed, and again
 // when a resumed export finds it already processed.
-func sendExportCutoverProcessedEvent() {
-	event := cp.ExportCutoverProcessedEvent{}
+func sendCutoverExportProcessedEvent() {
+	event := cp.CutoverExportProcessedEvent{}
 	initBaseSourceEvent(&event.BaseEvent, "EXPORT CUTOVER")
-	controlPlane.ExportCutoverProcessed(&event)
+	controlPlane.CutoverExportProcessed(&event)
 }
 
 func isTargetDBExporter(exporterRole string) bool {
