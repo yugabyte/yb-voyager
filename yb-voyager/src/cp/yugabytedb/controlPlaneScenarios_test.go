@@ -86,6 +86,8 @@ func TestControlPlaneScenarios(t *testing.T) {
 	t.Run("live migration through cutover", func(t *testing.T) { scLiveMigration(t, db) })
 	t.Run("resumed live export", func(t *testing.T) { scResumedExport(t, db) })
 	t.Run("resumed live import", func(t *testing.T) { scResumedImport(t, db) })
+	t.Run("resumed live import cutover", func(t *testing.T) { scResumedImportCutover(t, db) })
+	t.Run("child process joins the parent's step execution", func(t *testing.T) { scChildJoinsParent(t, db) })
 	t.Run("done entry that cannot be written fails the step", func(t *testing.T) { scDoneWriteFails(t, db) })
 	t.Run("cutover statement that cannot be written fails the step", func(t *testing.T) { scCutoverWriteFails(t, db) })
 	t.Run("command error fails the step", func(t *testing.T) { scCommandError(t, db) })
@@ -142,6 +144,9 @@ func (s *scenario) initCommand(operationID uuid.UUID) cp.ControlPlane {
 	err := controlPlane.Init()
 	s.t.Setenv(OPERATION_ID_ENV_VAR, "")
 	require.NoError(s.t, err)
+	// A command closed through fail never calls Finalize; its pool would
+	// otherwise stay open on the database.
+	s.t.Cleanup(controlPlane.Finalize)
 	return controlPlane
 }
 
@@ -568,8 +573,9 @@ func scWithoutStepClaiming(t *testing.T, db *sql.DB) {
 
 // A live migration with cutover to target as cmd drives it: export, import and
 // archive changes run at once; initiate cutover, then each side processes it.
-// Export and import here return normally after cutover; with fall-back or
-// fall-forward cmd instead hands off with syscall.Exec (a known gap).
+// Export and import here return normally after cutover; with fall-back,
+// fall-forward or a next iteration cmd instead hands off with syscall.Exec
+// (a known gap).
 func scLiveMigration(t *testing.T, db *sql.DB) {
 	s := newScenario(t, db)
 	migrateData := s.plan(cp.STEP_EXPORT_DATA_FROM_SOURCE, cp.STEP_IMPORT_DATA_TO_TARGET, cp.STEP_ARCHIVE_CHANGES)
@@ -577,6 +583,7 @@ func scLiveMigration(t *testing.T, db *sql.DB) {
 	endOp := s.plan(cp.STEP_END_MIGRATION)
 
 	export := s.start(migrateData, cp.STEP_EXPORT_DATA_FROM_SOURCE)
+	require.True(t, export.cp.WantsCDCEventCounts())
 	export.emit(1, func(c cp.ControlPlane) {
 		c.SnapshotExportStarted(&cp.SnapshotExportStartedEvent{BaseEvent: s.base("EXPORT DATA")})
 	})
@@ -843,6 +850,108 @@ func scResumedImport(t *testing.T, db *sql.DB) {
 	assert.Equal(t, map[string]scProgress{
 		"target/import public.orders": {Status: "completed", Estimated: sql.NullInt64{Int64: 10, Valid: true}, Rows: 10, Attempt: second.attempt},
 	}, s.progress())
+}
+
+// The import side of cutover re-runs: a re-sent detection unsets
+// import_processed until it is processed again, and a run that finds cutover
+// processed re-sends only the done entries.
+func scResumedImportCutover(t *testing.T, db *sql.DB) {
+	s := newScenario(t, db)
+	op := s.plan(cp.STEP_IMPORT_DATA_TO_TARGET)
+	processingStarted := func(c cp.ControlPlane) {
+		c.CutoverImportProcessingStarted(&cp.CutoverImportProcessingStartedEvent{BaseEvent: s.base("IMPORT CUTOVER")})
+	}
+	processed := func(c cp.ControlPlane) {
+		c.CutoverImportProcessed(&cp.CutoverImportProcessedEvent{BaseEvent: s.base("IMPORT CUTOVER")})
+	}
+
+	first := s.start(op, cp.STEP_IMPORT_DATA_TO_TARGET)
+	first.emit(1, func(c cp.ControlPlane) {
+		c.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: s.base("IMPORT CHANGES")})
+	})
+	first.emit(2, processingStarted)
+	first.emit(1, processed)
+	first.fail(errors.New("killed while waiting for the exporter"))
+
+	second := s.start(op, cp.STEP_IMPORT_DATA_TO_TARGET)
+	second.emit(3, processingStarted)
+	assert.Equal(t, second.off("cutover.import_processed"), s.current()["cutover.import_processed"])
+	second.emit(1, processed)
+	second.succeed()
+
+	third := s.start(op, cp.STEP_IMPORT_DATA_TO_TARGET)
+	third.emit(1, func(c cp.ControlPlane) {
+		c.ChangesImportCompleted(&cp.ChangesImportCompletedEvent{BaseEvent: s.base("IMPORT CHANGES")})
+	})
+	third.emit(1, processed)
+	third.fail(errors.New("cutover already processed"))
+
+	s.assertLog(
+		[]scEntry{first.on("data.changes_import_started")},
+		[]scEntry{first.on("cutover.import_processing_started"), first.on("data.changes_imported")},
+		[]scEntry{first.on("cutover.import_processed")},
+		[]scEntry{second.on("cutover.import_processing_started"), second.on("data.changes_imported"), second.off("cutover.import_processed")},
+		[]scEntry{second.on("cutover.import_processed")},
+		[]scEntry{third.on("data.changes_imported")},
+		[]scEntry{third.on("cutover.import_processed")},
+	)
+	assert.Equal(t, currentOf(first.on("data.changes_import_started"), second.on("cutover.import_processing_started"),
+		third.on("data.changes_imported"), third.on("cutover.import_processed")), s.current())
+	assert.Equal(t, []scAttempt{first.failed("killed while waiting for the exporter"), second.succeeded(),
+		third.failed("cutover already processed")}, s.attempts())
+}
+
+// export schema runs assess-migration as a child process with the env from
+// ChildProcessEnv: the child joins the parent's step execution, stamps its rows
+// with it and never closes it.
+func scChildJoinsParent(t *testing.T, db *sql.DB) {
+	s := newScenario(t, db)
+	op := s.plan(cp.STEP_EXPORT_SCHEMA)
+	exportSchema := s.start(op, cp.STEP_EXPORT_SCHEMA)
+	exportSchema.emit(1, func(c cp.ControlPlane) {
+		c.ExportSchemaStarted(&cp.ExportSchemaStartedEvent{BaseEvent: s.base("EXPORT SCHEMA")})
+	})
+
+	var joinID string
+	for _, kv := range exportSchema.cp.ChildProcessEnv([]string{OPERATION_ID_ENV_VAR + "=" + op.String()}, true) {
+		name, value, _ := strings.Cut(kv, "=")
+		require.NotEqual(t, OPERATION_ID_ENV_VAR, name, "the child must not claim")
+		if name == STEP_EXECUTION_ID_ENV_VAR {
+			joinID = value
+		}
+	}
+	require.Equal(t, fmt.Sprint(exportSchema.attempt), joinID)
+
+	t.Setenv(STEP_EXECUTION_ID_ENV_VAR, joinID)
+	child := &command{s: s, cp: s.initCommand(uuid.Nil), step: cp.STEP_ASSESS_MIGRATION, attempt: exportSchema.attempt}
+	t.Setenv(STEP_EXECUTION_ID_ENV_VAR, "")
+	require.NoError(t, child.cp.ClaimStep(s.migrationUUID, cp.STEP_ASSESS_MIGRATION, func(error) {}))
+	child.emit(1, func(c cp.ControlPlane) {
+		c.MigrationAssessmentStarted(&cp.MigrationAssessmentStartedEvent{BaseEvent: s.base("ASSESS MIGRATION")})
+	})
+	child.emit(1, func(c cp.ControlPlane) {
+		c.MigrationAssessmentCompleted(&cp.MigrationAssessmentCompletedEvent{BaseEvent: s.base("ASSESS MIGRATION"),
+			Report: `{"PayloadVersion":"1.8"}`})
+	})
+	child.cp.Finalize()
+	require.NoError(t, child.cp.CloseStep(nil))
+	assert.Equal(t, []scAttempt{{ID: exportSchema.attempt, Step: cp.STEP_EXPORT_SCHEMA, Status: "running"}}, s.attempts())
+
+	exportSchema.emit(1, func(c cp.ControlPlane) {
+		c.ExportSchemaCompleted(&cp.ExportSchemaCompletedEvent{BaseEvent: s.base("EXPORT SCHEMA")})
+	})
+	exportSchema.succeed()
+
+	s.assertLog(
+		[]scEntry{exportSchema.on("schema.export_started")},
+		[]scEntry{exportSchema.on("assessment.started")},
+		[]scEntry{exportSchema.on("assessment.completed")},
+		[]scEntry{exportSchema.on("schema.exported")},
+	)
+	assert.Equal(t, []scAttempt{exportSchema.succeeded()}, s.attempts())
+	assessment := s.documents("assessment")
+	require.Len(t, assessment, 1)
+	assert.Equal(t, exportSchema.attempt, assessment[0].Attempt)
 }
 
 const scRecordingFailed = "recording the step's completion in the control plane failed: "
