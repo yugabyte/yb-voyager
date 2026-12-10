@@ -458,6 +458,11 @@ func debeziumFailure(err error, reachedStreaming bool) error {
 func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[string]int64) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	// Started once streaming begins; sends the final counts when Debezium exits.
+	defer func() {
+		liveExportCDCCounts.Stop()
+		liveExportCDCCounts = nil
+	}()
 	if config.SnapshotMode != "never" {
 		err := metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
 			record.SnapshotMechanism = "debezium"
@@ -653,6 +658,7 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 				utils.ErrExit("failed to update migration status record: %w", err)
 			}
 			sendChangesExportStartedEvent()
+			startLiveExportCDCCounts()
 		}
 
 		utils.PrintAndLogfInfo("streaming changes to a local queue file...")

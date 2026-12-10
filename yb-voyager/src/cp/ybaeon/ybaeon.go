@@ -465,6 +465,15 @@ func (ybaeon *YBAeon) SnapshotImportCompleted(event *controlPlane.SnapshotImport
 func (ybaeon *YBAeon) ChangesImportStarted(event *controlPlane.ChangesImportStartedEvent) {
 }
 
+// ybaeon never received per-table CDC counts by any route; it still gets the
+// snapshot row counts.
+func (ybaeon *YBAeon) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventCountsEvent) {
+}
+
+func (ybaeon *YBAeon) WantsCDCEventCounts() bool {
+	return false
+}
+
 func (ybaeon *YBAeon) ChangesImportCompleted(event *controlPlane.ChangesImportCompletedEvent) {
 }
 

@@ -114,6 +114,11 @@ type ControlPlane interface {
 	// Target importer only; sent once cutover to target has been processed.
 	CutoverImportProcessed(*CutoverImportProcessedEvent)
 
+	// Live source export and live import to target only. cmd counts nothing
+	// for them unless WantsCDCEventCounts is true.
+	UpdateCDCEventCounts([]*UpdateCDCEventCountsEvent)
+	WantsCDCEventCounts() bool
+
 	MigrationEnded(*MigrationEndedEvent)
 
 	// ClaimStep, CloseStep and ChildProcessEnv are the step claiming hooks; see
@@ -325,6 +330,19 @@ type SnapshotImportCompletedEvent struct {
 // Sent when a live import starts streaming changes.
 type ChangesImportStartedEvent struct {
 	BaseEvent
+}
+
+// One table's CDC event counts, cumulative over the migration. EventType is
+// "EXPORT CHANGES" (exported by the source exporter) or "IMPORT CHANGES"
+// (applied by the target importer). SchemaNames holds the table's schema.
+type UpdateCDCEventCountsEvent struct {
+	BaseEvent
+	TableName string
+	Inserts   int64
+	Updates   int64
+	Deletes   int64
+	// Streaming stopped: record it whatever the throttle says.
+	Final bool
 }
 
 // Sent on a resume that finds cutover to target already processed.

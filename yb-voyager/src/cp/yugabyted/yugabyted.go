@@ -337,6 +337,15 @@ func (cp *YugabyteD) SnapshotImportCompleted(snapshotImportEvent *controlPlane.S
 func (cp *YugabyteD) ChangesImportStarted(changesImportEvent *controlPlane.ChangesImportStartedEvent) {
 }
 
+// yugabyted never received per-table CDC counts by any route; it still gets the
+// snapshot row counts.
+func (cp *YugabyteD) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventCountsEvent) {
+}
+
+func (cp *YugabyteD) WantsCDCEventCounts() bool {
+	return false
+}
+
 func (cp *YugabyteD) ChangesImportCompleted(changesImportEvent *controlPlane.ChangesImportCompletedEvent) {
 }
 
