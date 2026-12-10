@@ -64,8 +64,24 @@ Full design: `design-specs/cp-step-claiming.md`.
   go test -v -count=1 -tags integration -run TestControlPlaneScenarios ./src/cp/yugabytedb/
   ```
 
+- `src/testlivemigration/live_migration_control_plane_integration_test.go`
+  runs a live migration as real commands (export data, import data, archive
+  changes, initiate cutover to target, end migration), each with its
+  operation's `VOYAGER_OPERATION_ID`, and asserts the same tables. It needs
+  what every live migration test needs: Docker, `yb-voyager` built from this
+  tree first on `PATH`, a Debezium dist, and a `pg_dump` no older than the
+  source container's PostgreSQL:
+
+  ```bash
+  go test -v -count=1 -tags integration_live_migration -timeout 45m \
+    -run TestLiveMigrationWithYugabyteDBControlPlaneAndStepClaiming ./src/testlivemigration/
+  ```
+
+- `cptest` holds the `voyager_core` DDL, planned operations and the timeline
+  renderer for both tests.
+
 - `scripts/cp-timeline.sh` prints the same timeline for any migration
-  (`timeline.sql`). Needs `psql` and the step claiming tables:
+  (`cptest/timeline.sql`). Needs `psql` and the step claiming tables:
 
   ```bash
   scripts/cp-timeline.sh 'postgresql://yugabyte@host:5433/db' latest   # or a migration uuid
