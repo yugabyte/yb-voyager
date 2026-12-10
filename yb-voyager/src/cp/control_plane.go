@@ -86,9 +86,9 @@ type ControlPlane interface {
 	ChangesExportCompleted(*ChangesExportCompletedEvent)
 	// Source exporter only; sent when cutover to target is detected. Also records
 	// the changes export as done, in the same write.
-	ExportCutoverProcessingStarted(*ExportCutoverProcessingStartedEvent)
+	CutoverExportProcessingStarted(*CutoverExportProcessingStartedEvent)
 	// Source exporter only; sent once cutover to target has been processed.
-	ExportCutoverProcessed(*ExportCutoverProcessedEvent)
+	CutoverExportProcessed(*CutoverExportProcessedEvent)
 
 	ImportSchemaStarted(*ImportSchemaStartedEvent)
 	ImportSchemaCompleted(*ImportSchemaCompletedEvent)
@@ -110,9 +110,9 @@ type ControlPlane interface {
 	ChangesImportCompleted(*ChangesImportCompletedEvent)
 	// Target importer only; sent when cutover to target is detected. Also records
 	// the changes import as done, in the same write.
-	ImportCutoverProcessingStarted(*ImportCutoverProcessingStartedEvent)
+	CutoverImportProcessingStarted(*CutoverImportProcessingStartedEvent)
 	// Target importer only; sent once cutover to target has been processed.
-	ImportCutoverProcessed(*ImportCutoverProcessedEvent)
+	CutoverImportProcessed(*CutoverImportProcessedEvent)
 
 	// Live source export and live import to target only. cmd counts nothing
 	// for them unless WantsCDCEventCounts is true.
@@ -268,12 +268,12 @@ type ChangesExportCompletedEvent struct {
 }
 
 // Sent when the source exporter detects cutover to target.
-type ExportCutoverProcessingStartedEvent struct {
+type CutoverExportProcessingStartedEvent struct {
 	BaseEvent
 }
 
 // Sent when the source exporter has processed cutover to target.
-type ExportCutoverProcessedEvent struct {
+type CutoverExportProcessedEvent struct {
 	BaseEvent
 }
 
@@ -351,12 +351,12 @@ type ChangesImportCompletedEvent struct {
 }
 
 // Sent when the target importer detects cutover to target.
-type ImportCutoverProcessingStartedEvent struct {
+type CutoverImportProcessingStartedEvent struct {
 	BaseEvent
 }
 
 // Sent when the target importer has processed cutover to target.
-type ImportCutoverProcessedEvent struct {
+type CutoverImportProcessedEvent struct {
 	BaseEvent
 }
 

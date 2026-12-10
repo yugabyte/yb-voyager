@@ -378,13 +378,13 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 		flush()
 		assert.Equal(t, "data.changes_export_started=true,data.changes_import_started=true", current())
 
-		controlPlane.ExportCutoverProcessingStarted(&cp.ExportCutoverProcessingStartedEvent{BaseEvent: exportCutover})
+		controlPlane.CutoverExportProcessingStarted(&cp.CutoverExportProcessingStartedEvent{BaseEvent: exportCutover})
 		flush()
 		assert.Equal(t, "cutover.export_processing_started=true,data.changes_export_started=true,"+
 			"data.changes_exported=true,data.changes_import_started=true", current())
-		controlPlane.ExportCutoverProcessed(&cp.ExportCutoverProcessedEvent{BaseEvent: exportCutover})
-		controlPlane.ImportCutoverProcessingStarted(&cp.ImportCutoverProcessingStartedEvent{BaseEvent: importCutover})
-		controlPlane.ImportCutoverProcessed(&cp.ImportCutoverProcessedEvent{BaseEvent: importCutover})
+		controlPlane.CutoverExportProcessed(&cp.CutoverExportProcessedEvent{BaseEvent: exportCutover})
+		controlPlane.CutoverImportProcessingStarted(&cp.CutoverImportProcessingStartedEvent{BaseEvent: importCutover})
+		controlPlane.CutoverImportProcessed(&cp.CutoverImportProcessedEvent{BaseEvent: importCutover})
 		flush()
 		want := "cutover.export_processed=true,cutover.export_processing_started=true," +
 			"cutover.import_processed=true,cutover.import_processing_started=true," +
@@ -394,21 +394,21 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 
 		// a resumed command that finds cutover already processed re-sends the done entries
 		controlPlane.ChangesExportCompleted(&cp.ChangesExportCompletedEvent{BaseEvent: exportChanges})
-		controlPlane.ExportCutoverProcessed(&cp.ExportCutoverProcessedEvent{BaseEvent: exportCutover})
+		controlPlane.CutoverExportProcessed(&cp.CutoverExportProcessedEvent{BaseEvent: exportCutover})
 		controlPlane.ChangesImportCompleted(&cp.ChangesImportCompletedEvent{BaseEvent: importChanges})
-		controlPlane.ImportCutoverProcessed(&cp.ImportCutoverProcessedEvent{BaseEvent: importCutover})
+		controlPlane.CutoverImportProcessed(&cp.CutoverImportProcessedEvent{BaseEvent: importCutover})
 		flush()
 		assert.Equal(t, want, current())
 
 		// a resume between detected and processed re-sends the started statement: it
 		// unsets the processed entry and keeps the changes entry true
-		controlPlane.ExportCutoverProcessingStarted(&cp.ExportCutoverProcessingStartedEvent{BaseEvent: exportCutover})
+		controlPlane.CutoverExportProcessingStarted(&cp.CutoverExportProcessingStartedEvent{BaseEvent: exportCutover})
 		flush()
 		assert.Equal(t, "cutover.export_processed=false,cutover.export_processing_started=true,"+
 			"cutover.import_processed=true,cutover.import_processing_started=true,"+
 			"data.changes_export_started=true,data.changes_exported=true,"+
 			"data.changes_import_started=true,data.changes_imported=true", current())
-		controlPlane.ExportCutoverProcessed(&cp.ExportCutoverProcessedEvent{BaseEvent: exportCutover})
+		controlPlane.CutoverExportProcessed(&cp.CutoverExportProcessedEvent{BaseEvent: exportCutover})
 		flush()
 		assert.Equal(t, want, current())
 	})

@@ -58,12 +58,12 @@ func (r *liveImportCutoverRecorder) ChangesImportCompleted(e *cp.ChangesImportCo
 	r.events = append(r.events, e.BaseEvent)
 }
 
-func (r *liveImportCutoverRecorder) ImportCutoverProcessingStarted(e *cp.ImportCutoverProcessingStartedEvent) {
+func (r *liveImportCutoverRecorder) CutoverImportProcessingStarted(e *cp.CutoverImportProcessingStartedEvent) {
 	r.kinds = append(r.kinds, "cutover processing started")
 	r.events = append(r.events, e.BaseEvent)
 }
 
-func (r *liveImportCutoverRecorder) ImportCutoverProcessed(e *cp.ImportCutoverProcessedEvent) {
+func (r *liveImportCutoverRecorder) CutoverImportProcessed(e *cp.CutoverImportProcessedEvent) {
 	r.kinds = append(r.kinds, "cutover processed")
 	r.events = append(r.events, e.BaseEvent)
 }
@@ -75,8 +75,8 @@ func TestImportCutoverEvents(t *testing.T) {
 	controlPlane = recorder
 	migrationUUID = uuid.New()
 
-	sendImportCutoverProcessingStartedEvent()
-	sendImportCutoverProcessedEvent()
+	sendCutoverImportProcessingStartedEvent()
+	sendCutoverImportProcessedEvent()
 
 	assert.Equal(t, []string{"cutover processing started", "cutover processed"}, recorder.kinds)
 	for _, event := range recorder.events {
@@ -85,14 +85,14 @@ func TestImportCutoverEvents(t *testing.T) {
 	}
 }
 
-func TestResendImportCutoverDoneEntries(t *testing.T) {
+func TestResendCutoverImportDoneEntries(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
 	recorder := &liveImportCutoverRecorder{NoopControlPlane: noopcp.New()}
 	controlPlane = recorder
 	migrationUUID = uuid.New()
 
-	resendImportCutoverDoneEntries()
+	resendCutoverImportDoneEntries()
 
 	assert.Equal(t, []string{"changes completed", "cutover processed"}, recorder.kinds)
 }

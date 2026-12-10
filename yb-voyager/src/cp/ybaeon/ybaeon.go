@@ -439,10 +439,10 @@ func (ybaeon *YBAeon) ChangesExportStarted(event *controlPlane.ChangesExportStar
 func (ybaeon *YBAeon) ChangesExportCompleted(event *controlPlane.ChangesExportCompletedEvent) {
 }
 
-func (ybaeon *YBAeon) ExportCutoverProcessingStarted(event *controlPlane.ExportCutoverProcessingStartedEvent) {
+func (ybaeon *YBAeon) CutoverExportProcessingStarted(event *controlPlane.CutoverExportProcessingStartedEvent) {
 }
 
-func (ybaeon *YBAeon) ExportCutoverProcessed(event *controlPlane.ExportCutoverProcessedEvent) {
+func (ybaeon *YBAeon) CutoverExportProcessed(event *controlPlane.CutoverExportProcessedEvent) {
 }
 
 // ybaeon has no archive changes phase; it never received these events.
@@ -477,10 +477,10 @@ func (ybaeon *YBAeon) WantsCDCEventCounts() bool {
 func (ybaeon *YBAeon) ChangesImportCompleted(event *controlPlane.ChangesImportCompletedEvent) {
 }
 
-func (ybaeon *YBAeon) ImportCutoverProcessingStarted(event *controlPlane.ImportCutoverProcessingStartedEvent) {
+func (ybaeon *YBAeon) CutoverImportProcessingStarted(event *controlPlane.CutoverImportProcessingStartedEvent) {
 }
 
-func (ybaeon *YBAeon) ImportCutoverProcessed(event *controlPlane.ImportCutoverProcessedEvent) {
+func (ybaeon *YBAeon) CutoverImportProcessed(event *controlPlane.CutoverImportProcessedEvent) {
 }
 
 func (ybaeon *YBAeon) UpdateImportedRowCount(events []*controlPlane.UpdateImportedRowCountEvent) {
