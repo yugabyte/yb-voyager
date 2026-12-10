@@ -70,9 +70,14 @@ when it completes:
 | export data | `data.snapshot_export_started` | `data.snapshot_exported` |
 | import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
+| archive changes | `archive_changes.started` | `archive_changes.completed` |
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
+
+`archive changes` runs during a live migration. It writes its started entry
+when archiving begins and its done entry once every pending change is archived,
+just before it exits successfully (including after the last iteration).
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is

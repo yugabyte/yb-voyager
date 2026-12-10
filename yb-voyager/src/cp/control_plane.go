@@ -87,6 +87,9 @@ type ControlPlane interface {
 	FinalizeSchemaStarted(*FinalizeSchemaStartedEvent)
 	FinalizeSchemaCompleted(*FinalizeSchemaCompletedEvent)
 
+	ArchiveChangesStarted(*ArchiveChangesStartedEvent)
+	ArchiveChangesCompleted(*ArchiveChangesCompletedEvent)
+
 	SnapshotImportStarted(*SnapshotImportStartedEvent)
 	UpdateImportedRowCount([]*UpdateImportedRowCountEvent)
 	SnapshotImportCompleted(*SnapshotImportCompletedEvent)
@@ -257,6 +260,14 @@ func (e *FinalizeSchemaCompletedEvent) AsImportSchemaCompletedEvent() *ImportSch
 	event := ImportSchemaCompletedEvent{BaseEvent: e.BaseEvent}
 	event.EventType = "IMPORT SCHEMA"
 	return &event
+}
+
+type ArchiveChangesStartedEvent struct {
+	BaseEvent
+}
+
+type ArchiveChangesCompletedEvent struct {
+	BaseEvent
 }
 
 type SnapshotImportStartedEvent struct {

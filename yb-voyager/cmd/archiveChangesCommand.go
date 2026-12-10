@@ -30,6 +30,7 @@ import (
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/archivechanges"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/callhome"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 )
@@ -57,6 +58,10 @@ to processed segments:
 The --policy flag is required. Accepted values: %s`, strings.Join(archivechanges.ValidPolicyNames, ", ")),
 
 	PreRun: func(cmd *cobra.Command, args []string) {
+		err := retrieveMigrationUUID()
+		if err != nil {
+			utils.ErrExit("failed to get migration UUID: %w", err)
+		}
 		validateArchiveChangesFlags(cmd)
 	},
 
@@ -115,6 +120,8 @@ func archiveChangesCommandFn(cmd *cobra.Command, args []string) {
 		FSUtilizationThreshold: cleanupUtilizationThreshold,
 	}
 
+	sendArchiveChangesStartedEvent(migrationUUID)
+
 	err = runArchiveChangesCleaner(cfg, metaDB, ctx)
 	if err != nil {
 		utils.ErrExit("archive changes failed: %w", err)
@@ -130,6 +137,7 @@ func archiveChangesCommandFn(cmd *cobra.Command, args []string) {
 		utils.PrintAndLogfSuccess("\nArchived all the changes for the iteration 0.")
 	} else {
 		utils.PrintAndLogfSuccess("\nArchived all the changes.")
+		sendArchiveChangesCompletedEvent(migrationUUID)
 		return
 	}
 
@@ -169,6 +177,19 @@ func archiveChangesCommandFn(cmd *cobra.Command, args []string) {
 
 	}
 	utils.PrintAndLogfSuccess("\nArchived all the changes for all iterations.")
+	sendArchiveChangesCompletedEvent(migrationUUID)
+}
+
+// Archive changes reads no source or target config, so the events carry only
+// the migration and the event type.
+func sendArchiveChangesStartedEvent(migrationUUID uuid.UUID) {
+	event := cp.ArchiveChangesStartedEvent{BaseEvent: cp.BaseEvent{EventType: "ARCHIVE CHANGES", MigrationUUID: migrationUUID}}
+	controlPlane.ArchiveChangesStarted(&event)
+}
+
+func sendArchiveChangesCompletedEvent(migrationUUID uuid.UUID) {
+	event := cp.ArchiveChangesCompletedEvent{BaseEvent: cp.BaseEvent{EventType: "ARCHIVE CHANGES", MigrationUUID: migrationUUID}}
+	controlPlane.ArchiveChangesCompleted(&event)
 }
 
 func runArchiveChangesCleaner(config archivechanges.Config, metaDB *metadb.MetaDB, ctx context.Context) error {

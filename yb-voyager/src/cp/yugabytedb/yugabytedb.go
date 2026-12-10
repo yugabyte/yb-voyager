@@ -257,6 +257,14 @@ func (cp *YugabyteDB) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.
 	cp.createAndSendEvent(&finalizeSchemaEvent.BaseEvent, STATUS_COMPLETED, "")
 }
 
+func (cp *YugabyteDB) ArchiveChangesStarted(archiveChangesEvent *controlPlane.ArchiveChangesStartedEvent) {
+	cp.createAndSendEvent(&archiveChangesEvent.BaseEvent, STATUS_IN_PROGRESS, "")
+}
+
+func (cp *YugabyteDB) ArchiveChangesCompleted(archiveChangesEvent *controlPlane.ArchiveChangesCompletedEvent) {
+	cp.createAndSendEvent(&archiveChangesEvent.BaseEvent, STATUS_COMPLETED, "")
+}
+
 func (cp *YugabyteDB) SnapshotImportStarted(snapshotImportEvent *controlPlane.SnapshotImportStartedEvent) {
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, STATUS_IN_PROGRESS, "")
 }
@@ -426,6 +434,7 @@ var migrationPhases = map[string]migrationPhase{
 	"IMPORT SCHEMA":    {"schema.import_started", "schema.imported", "", nil},
 	"IMPORT DATA":      {"data.snapshot_import_started", "data.snapshot_imported", "", nil},
 	"FINALIZE SCHEMA":  {"schema.finalize_started", "schema.finalized", "", nil},
+	"ARCHIVE CHANGES":  {"archive_changes.started", "archive_changes.completed", "", nil},
 }
 
 func payloadVersionFromDocument(payload string) (string, error) {
