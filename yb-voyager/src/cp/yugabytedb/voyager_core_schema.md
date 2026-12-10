@@ -69,6 +69,10 @@ when it completes:
 | import schema | `schema.import_started` | `schema.imported` |
 | export data | `data.export_started` | `data.exported` |
 | import data | `data.import_started` | `data.imported` |
+| finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
+
+`import schema --post-snapshot-import` is finalize-schema-post-data-import and
+writes the finalize entries, not the import schema ones.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is

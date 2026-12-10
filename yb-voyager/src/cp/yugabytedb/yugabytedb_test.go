@@ -250,6 +250,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"EXPORT DATA", "", "data.export_started", "data.exported"},
 			{"IMPORT SCHEMA", "", "schema.import_started", "schema.imported"},
 			{"IMPORT DATA", "", "data.import_started", "data.imported"},
+			{"FINALIZE SCHEMA", "", "schema.finalize_started", "schema.finalized"},
 		} {
 			phaseUUID := uuid.New()
 			require.NoError(t, controlPlane.sendMigrationEvent(MigrationEvent{
@@ -262,6 +263,34 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.startedEntry+","+tc.doneEntry, names, tc.eventType)
 		}
+	})
+
+	t.Run("finalize leaves the import schema entries alone", func(t *testing.T) {
+		finalizeUUID := uuid.New()
+		for _, eventType := range []string{"IMPORT SCHEMA", "FINALIZE SCHEMA", "FINALIZE SCHEMA"} {
+			for _, status := range []string{STATUS_IN_PROGRESS, STATUS_COMPLETED} {
+				require.NoError(t, controlPlane.sendMigrationEvent(MigrationEvent{
+					MigrationUUID: finalizeUUID, EventType: eventType, Status: status}))
+			}
+		}
+		valuesOf := func(name string) []bool {
+			rows, err := db.Query(`SELECT value FROM voyager_core.migration_state
+				WHERE migration_id = $1 AND name = $2 ORDER BY set_at, id`, finalizeUUID, name)
+			require.NoError(t, err)
+			defer rows.Close()
+			var values []bool
+			for rows.Next() {
+				var value bool
+				require.NoError(t, rows.Scan(&value))
+				values = append(values, value)
+			}
+			require.NoError(t, rows.Err())
+			return values
+		}
+		assert.Equal(t, []bool{true}, valuesOf("schema.import_started"))
+		assert.Equal(t, []bool{true}, valuesOf("schema.imported"))
+		assert.Equal(t, []bool{true, true}, valuesOf("schema.finalize_started"))
+		assert.Equal(t, []bool{true, false, true}, valuesOf("schema.finalized"))
 	})
 
 	// A statement that fails on every attempt must surface its error.

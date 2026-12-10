@@ -89,6 +89,7 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - Any other command does not claim, including `export data from target`, `import data to source`, `import data to source-replica` and `import data file`.
 - The step comes from the command path and the already-parsed `--post-snapshot-import` flag only, because the exporter and importer roles are not set yet when the claim runs (section 5).
 - `import schema --post-snapshot-import` is the same code as `finalize-schema-post-data-import`, so it claims `finalize-schema`.
+- It also reports as finalize rather than import schema: its events have event type `FINALIZE SCHEMA` and write `schema.finalize_started` / `schema.finalized`, never `schema.import_started` / `schema.imported` (see `src/cp/yugabytedb/voyager_core_schema.md`). Other control planes still receive these as import schema events.
 
 ## 5. Claim
 
@@ -120,11 +121,11 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - Failure (error exit, signal, or any non-success exit): `status='failed'`, `error_message=<error>`, `finished_at=now()`.
 - Every close is guarded by `WHERE id = $id AND status = 'running'`. If it matches 0 rows the attempt was already closed by someone else and Voyager does not overwrite it.
 
-- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.exported, data.imported) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
+- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.exported, data.imported, schema.finalized) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
 - If the write of the held step's own done event fails (after retries, or because its payload is invalid), the error is kept. The end-of-command close is then `failed` with "recording the step's completion in the control plane failed: <error>", unless the command itself failed, in which case that error is recorded. The platform therefore does not read a missing done entry as success.
 - If the controller closes the attempt mid-command (a cancel), the heartbeat notices and stops the command (section 6). Voyager does not check the status before writing a done entry.
 - The assessment that `export schema` may run first is a child process (`assess-migration`) that joins the parent's step execution (section 2): its rows are stamped with the parent's id, and it never claims, heartbeats or closes. The parent's heartbeat keeps the lease.
-- For steps with no done entry (`finalize-schema`, `end-migration`), and for a success exit where the done event was never sent (for example `export schema` finding the schema already exported), the close is the same: `succeeded` at command end.
+- For steps with no done entry (`end-migration`), and for a success exit where the done event was never sent (for example `export schema` finding the schema already exported), the close is the same: `succeeded` at command end.
 - Close sites, all through `ControlPlane.CloseStep`:
   - Success: `PersistentPostRun`, which runs only when the command returned normally. It calls `finalizeAndCloseStep`: `Finalize` first so every queued event is written, then `CloseStep(nil)`, or `CloseStep("interrupted by a signal")` when a SIGINT/SIGTERM was received, since an interrupted command can also return normally.
   - Failure: an exit handler registered right after a successful claim. It closes with the command's error, or "command was interrupted before it completed" when there is none. It is a handler of its own, not part of the callhome handler, so its position among the exit handlers does not matter: `CloseStep` is idempotent, and on a successful run `PersistentPostRun` has already closed.
