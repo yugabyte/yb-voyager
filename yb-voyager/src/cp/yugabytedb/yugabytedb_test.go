@@ -316,35 +316,45 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 				WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
 		require.NoError(t, err)
 		assert.Equal(t, "data.changes_export_started=true", current)
-
-		assert.ErrorContains(t, controlPlane.sendMigrationEvent(MigrationEvent{MigrationUUID: liveUUID,
-			EventType: "EXPORT CHANGES", Status: STATUS_IN_PROGRESS, CompletesPhase: "NO SUCH PHASE"}),
-			`completes unknown migration event type "NO SUCH PHASE"`)
 	})
 
-	t.Run("changes import start completes the snapshot and a resume keeps it", func(t *testing.T) {
+	t.Run("live import writes the snapshot entries around the snapshot and the changes entry when streaming starts", func(t *testing.T) {
 		liveUUID := uuid.New()
 		importData := cp.BaseEvent{EventType: "IMPORT DATA", MigrationUUID: liveUUID}
 		importChanges := cp.BaseEvent{EventType: "IMPORT CHANGES", MigrationUUID: liveUUID}
+		current := func() string {
+			var current string
+			err := db.QueryRow(`SELECT coalesce(string_agg(name || '=' || value::text, ',' ORDER BY name COLLATE "C"), '') FROM (
+					SELECT DISTINCT ON (name) name, value FROM voyager_core.migration_state
+					WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
+			require.NoError(t, err)
+			return current
+		}
 		controlPlane.SnapshotImportStarted(&cp.SnapshotImportStartedEvent{BaseEvent: importData})
-		controlPlane.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: importChanges, SnapshotImported: true})
 		flush()
-		// a resume after the snapshot finished
-		controlPlane.SnapshotImportStarted(&cp.SnapshotImportStartedEvent{BaseEvent: importData, NoSnapshotToImport: true})
-		controlPlane.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: importChanges, SnapshotImported: true})
+		assert.Equal(t, "data.snapshot_import_started=true", current())
+		controlPlane.SnapshotImportCompleted(&cp.SnapshotImportCompletedEvent{BaseEvent: importData})
 		flush()
-		var current string
-		err := db.QueryRow(`SELECT string_agg(name || '=' || value::text, ',' ORDER BY name COLLATE "C") FROM (
-				SELECT DISTINCT ON (name) name, value FROM voyager_core.migration_state
-				WHERE migration_id = $1 ORDER BY name, set_at DESC, id DESC) newest`, liveUUID).Scan(&current)
+		assert.Equal(t, "data.snapshot_import_started=true,data.snapshot_imported=true", current())
+		controlPlane.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: importChanges})
+		flush()
+		assert.Equal(t, "data.changes_import_started=true,data.snapshot_import_started=true,data.snapshot_imported=true", current())
+		// a resume after the snapshot finished reports streaming again and no snapshot entries
+		controlPlane.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: importChanges})
+		flush()
+		assert.Equal(t, "data.changes_import_started=true,data.snapshot_import_started=true,data.snapshot_imported=true", current())
+	})
+
+	t.Run("changes import start does not write the snapshot entries", func(t *testing.T) {
+		liveUUID := uuid.New()
+		controlPlane.ChangesImportStarted(&cp.ChangesImportStartedEvent{
+			BaseEvent: cp.BaseEvent{EventType: "IMPORT CHANGES", MigrationUUID: liveUUID}})
+		flush()
+		var names string
+		err := db.QueryRow(`SELECT coalesce(string_agg(name, ',' ORDER BY name COLLATE "C"), '')
+			FROM voyager_core.migration_state WHERE migration_id = $1`, liveUUID).Scan(&names)
 		require.NoError(t, err)
-		assert.Equal(t, "data.changes_import_started=true,data.snapshot_import_started=true,data.snapshot_imported=true", current)
-		// the resume never unset it, even briefly
-		var unset int
-		err = db.QueryRow(`SELECT count(*) FROM voyager_core.migration_state
-				WHERE migration_id = $1 AND name = 'data.snapshot_imported' AND NOT value`, liveUUID).Scan(&unset)
-		require.NoError(t, err)
-		assert.Equal(t, 0, unset)
+		assert.Equal(t, "data.changes_import_started", names)
 	})
 
 	t.Run("finalize leaves the import schema entries alone", func(t *testing.T) {
@@ -548,9 +558,6 @@ func TestYugabyteDBStructs(t *testing.T) {
 		EventType     string    `json:"event_type"`
 		Payload       string    `json:"payload"`
 		Status        string    `json:"status"`
-		// The phase whose done entry is written in the same statement as this
-		// event's started entry (live snapshot → changes hand-off).
-		CompletesPhase string `json:"completes_phase,omitempty"`
 	}{}
 
 	t.Run("Validate MigrationEvent Struct Definition", func(t *testing.T) {
