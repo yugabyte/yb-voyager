@@ -43,12 +43,12 @@ func (r *liveExportEventRecorder) ChangesExportCompleted(e *cp.ChangesExportComp
 	r.events = append(r.events, e.BaseEvent)
 }
 
-func (r *liveExportEventRecorder) ExportCutoverProcessingStarted(e *cp.ExportCutoverProcessingStartedEvent) {
+func (r *liveExportEventRecorder) CutoverExportProcessingStarted(e *cp.CutoverExportProcessingStartedEvent) {
 	r.kinds = append(r.kinds, "cutover processing started")
 	r.events = append(r.events, e.BaseEvent)
 }
 
-func (r *liveExportEventRecorder) ExportCutoverProcessed(e *cp.ExportCutoverProcessedEvent) {
+func (r *liveExportEventRecorder) CutoverExportProcessed(e *cp.CutoverExportProcessedEvent) {
 	r.kinds = append(r.kinds, "cutover processed")
 	r.events = append(r.events, e.BaseEvent)
 }
@@ -60,8 +60,8 @@ func TestExportCutoverEvents(t *testing.T) {
 	controlPlane = recorder
 	migrationUUID = uuid.New()
 
-	sendExportCutoverProcessingStartedEvent()
-	sendExportCutoverProcessedEvent()
+	sendCutoverExportProcessingStartedEvent()
+	sendCutoverExportProcessedEvent()
 
 	assert.Equal(t, []string{"cutover processing started", "cutover processed"}, recorder.kinds)
 	for _, event := range recorder.events {
@@ -70,19 +70,19 @@ func TestExportCutoverEvents(t *testing.T) {
 	}
 }
 
-func TestResendExportCutoverDoneEntries(t *testing.T) {
+func TestResendCutoverExportDoneEntries(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
 	recorder := &liveExportEventRecorder{NoopControlPlane: noopcp.New()}
 	controlPlane = recorder
 	migrationUUID = uuid.New()
 
-	resendExportCutoverDoneEntries()
+	resendCutoverExportDoneEntries()
 
 	assert.Equal(t, []string{"changes completed", "cutover processed"}, recorder.kinds)
 }
 
-func TestSendExportCutoverProcessingStartedIfLiveSourceExport(t *testing.T) {
+func TestSendCutoverExportProcessingStartedIfLiveSourceExport(t *testing.T) {
 	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
 	savedRole, savedType := exporterRole, exportType
 	t.Cleanup(func() {
@@ -101,7 +101,7 @@ func TestSendExportCutoverProcessingStartedIfLiveSourceExport(t *testing.T) {
 	} {
 		recorder := &liveExportEventRecorder{NoopControlPlane: noopcp.New()}
 		controlPlane, exporterRole, exportType = recorder, tc.role, tc.exportType
-		sendExportCutoverProcessingStartedIfLiveSourceExport()
+		sendCutoverExportProcessingStartedIfLiveSourceExport()
 		assert.Len(t, recorder.events, tc.want, tc.name)
 	}
 }
