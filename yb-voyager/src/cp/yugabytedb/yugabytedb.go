@@ -241,7 +241,7 @@ func (cp *YugabyteDB) ChangesExportCompleted(changesExportEvent *controlPlane.Ch
 }
 
 // The started entry and the changes done entry are one statement.
-func (cp *YugabyteDB) ExportCutoverProcessingStarted(event *controlPlane.ExportCutoverProcessingStartedEvent) {
+func (cp *YugabyteDB) CutoverExportProcessingStarted(event *controlPlane.CutoverExportProcessingStartedEvent) {
 	cp.publishMigrationEvent(MigrationEvent{
 		MigrationUUID:  event.MigrationUUID,
 		EventType:      event.EventType,
@@ -250,7 +250,7 @@ func (cp *YugabyteDB) ExportCutoverProcessingStarted(event *controlPlane.ExportC
 	})
 }
 
-func (cp *YugabyteDB) ExportCutoverProcessed(event *controlPlane.ExportCutoverProcessedEvent) {
+func (cp *YugabyteDB) CutoverExportProcessed(event *controlPlane.CutoverExportProcessedEvent) {
 	cp.createAndSendEvent(&event.BaseEvent, STATUS_COMPLETED, "")
 }
 
@@ -332,7 +332,7 @@ func (cp *YugabyteDB) ChangesImportCompleted(changesImportEvent *controlPlane.Ch
 }
 
 // The started entry and the changes done entry are one statement.
-func (cp *YugabyteDB) ImportCutoverProcessingStarted(event *controlPlane.ImportCutoverProcessingStartedEvent) {
+func (cp *YugabyteDB) CutoverImportProcessingStarted(event *controlPlane.CutoverImportProcessingStartedEvent) {
 	cp.publishMigrationEvent(MigrationEvent{
 		MigrationUUID:  event.MigrationUUID,
 		EventType:      event.EventType,
@@ -341,7 +341,7 @@ func (cp *YugabyteDB) ImportCutoverProcessingStarted(event *controlPlane.ImportC
 	})
 }
 
-func (cp *YugabyteDB) ImportCutoverProcessed(event *controlPlane.ImportCutoverProcessedEvent) {
+func (cp *YugabyteDB) CutoverImportProcessed(event *controlPlane.CutoverImportProcessedEvent) {
 	cp.createAndSendEvent(&event.BaseEvent, STATUS_COMPLETED, "")
 }
 

@@ -168,7 +168,7 @@ func handleCutoverAlreadyProcessedForExportData() {
 	switch exporterRole {
 	case SOURCE_DB_EXPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
-			resendExportCutoverDoneEntries()
+			resendCutoverExportDoneEntries()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case TARGET_DB_EXPORTER_FF_ROLE:
@@ -190,9 +190,9 @@ func handleCutoverAlreadyProcessedForExportData() {
 // The previous run processed cutover but its done entries may not have been
 // written. Re-send them before exiting. Finalize waits for them, since ErrExit
 // exits without sending queued events.
-func resendExportCutoverDoneEntries() {
+func resendCutoverExportDoneEntries() {
 	sendChangesExportCompletedEvent()
-	sendExportCutoverProcessedEvent()
+	sendCutoverExportProcessedEvent()
 	controlPlane.Finalize()
 }
 
@@ -968,7 +968,7 @@ func exportData() (failure error) {
 				injectCutoverToSourceExporterPostMarkProcessed()
 			}
 			if exporterRole == SOURCE_DB_EXPORTER_ROLE {
-				sendExportCutoverProcessedEvent()
+				sendCutoverExportProcessedEvent()
 				injectCutoverToTargetExporterPostMarkProcessed()
 			}
 
@@ -1005,7 +1005,7 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	}
 	if ok {
 		utils.PrintAndLogf("Cutover already initiated, skipping export data")
-		sendExportCutoverProcessingStartedIfLiveSourceExport()
+		sendCutoverExportProcessingStartedIfLiveSourceExport()
 		return nil
 	}
 
@@ -1028,16 +1028,16 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	if err != nil {
 		return fmt.Errorf("failed to update cutover detected flag: %w", err)
 	}
-	sendExportCutoverProcessingStartedIfLiveSourceExport()
+	sendCutoverExportProcessingStartedIfLiveSourceExport()
 	injectAfterCompletingDebezium()
 	return nil
 }
 
 // The detected flag is also set when a snapshot-only Debezium export ends, so
 // this is limited to a live export.
-func sendExportCutoverProcessingStartedIfLiveSourceExport() {
+func sendCutoverExportProcessingStartedIfLiveSourceExport() {
 	if exporterRole == SOURCE_DB_EXPORTER_ROLE && changeStreamingIsEnabled(exportType) {
-		sendExportCutoverProcessingStartedEvent()
+		sendCutoverExportProcessingStartedEvent()
 	}
 }
 
