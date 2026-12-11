@@ -10,11 +10,13 @@ Two things live here:
    rolling restart, and poll the resulting task. It is written against the YBA REST API
    (`/universes/{uuid}/upgrade/*`, `/tasks/{uuid}`, `/ybdb_release`), the same endpoints
    perf-devops' perfstudio uses for its Upgrade Universe step. Only GET and POST are
-   allowed on purpose: the token is shared with the perf team and must never delete.
+   allowed on purpose: the account is shared with the perf team and must never delete.
 
-   Connection details come from the environment only (YBA_URL, YBA_API_TOKEN,
-   YBA_UNIVERSE_UUID, optional YBA_CA_FILE): the rendered scenario file is archived by
-   Jenkins, so the token must never be written into it.
+   Connection details come from the environment only (YBA_URL, YBA_UNIVERSE_UUID,
+   optional YBA_CA_FILE, and either YBA_USERNAME + YBA_PASSWORD or YBA_API_TOKEN): the
+   rendered scenario file is archived by Jenkins, so credentials must never be written
+   into it. Username and password win when both kinds are set, because the API token
+   stops working whenever someone regenerates it or the YBA is upgraded.
 
 2. `yba.py resolve-versions`: picks the pair of builds the pipeline upgrades between and
    prints `OLD_VERSION=...` / `NEW_VERSION=...` for Jenkins to export before it creates
@@ -103,10 +105,20 @@ def released_build(branch: str) -> Optional[str]:
 
 
 class YBAClient:
-    def __init__(self, base_url: str, api_token: str, universe_uuid: Optional[str] = None):
+    def __init__(
+        self,
+        base_url: str,
+        universe_uuid: Optional[str] = None,
+        api_token: Optional[str] = None,
+        username: Optional[str] = None,
+        password: Optional[str] = None,
+    ):
         self.base_url = base_url.rstrip("/")
-        self._api_token = api_token
         self.universe_uuid = universe_uuid
+        self._api_token = api_token
+        self._username = username
+        self._password = password
+        self._session_token: Optional[str] = None
         self._customer_uuid: Optional[str] = None
         # The perf-team YBA presents a self-signed certificate; without YBA_CA_FILE the
         # connection is unverified on the internal network only.
@@ -118,35 +130,61 @@ class YBAClient:
 
     @classmethod
     def from_env(cls) -> "YBAClient":
-        required = ["YBA_URL", "YBA_API_TOKEN", "YBA_UNIVERSE_UUID"]
+        required = ["YBA_URL", "YBA_UNIVERSE_UUID"]
         missing = [k for k in required if not os.environ.get(k)]
         if missing:
             raise RuntimeError(f"missing environment variables: {', '.join(missing)}")
-        return cls(os.environ["YBA_URL"], os.environ["YBA_API_TOKEN"], os.environ["YBA_UNIVERSE_UUID"])
+        url, universe_uuid = os.environ["YBA_URL"], os.environ["YBA_UNIVERSE_UUID"]
+        username, password = os.environ.get("YBA_USERNAME"), os.environ.get("YBA_PASSWORD")
+        if bool(username) != bool(password):
+            raise RuntimeError("YBA_USERNAME and YBA_PASSWORD must be set together")
+        if username:
+            print("YBA auth: username/password login", file=sys.stderr)
+            client = cls(url, universe_uuid, username=username, password=password)
+            client._login()
+            return client
+        if not os.environ.get("YBA_API_TOKEN"):
+            raise RuntimeError("set YBA_USERNAME and YBA_PASSWORD, or YBA_API_TOKEN")
+        return cls(url, universe_uuid, api_token=os.environ["YBA_API_TOKEN"])
 
-    def _request(self, method: str, path: str, body: Any = None) -> Any:
+    def _login(self) -> None:
+        # Not /api_login: that regenerates the account's API token and breaks everyone else using it.
+        session = self._request(
+            "POST", "/login", {"email": self._username, "password": self._password}, authenticated=False
+        )
+        self._session_token = session["authToken"]
+        self._customer_uuid = session["customerUUID"]
+
+    def _auth_header(self) -> Dict[str, str]:
+        if self._session_token is not None:
+            return {"X-AUTH-TOKEN": self._session_token}
+        return {"X-AUTH-YW-API-TOKEN": self._api_token}
+
+    def _request(self, method: str, path: str, body: Any = None, authenticated: bool = True) -> Any:
         if method not in ("GET", "POST"):
-            raise ValueError(f"{method} is not allowed: the shared YBA token must never delete anything")
+            raise ValueError(f"{method} is not allowed: the shared YBA account must never delete anything")
         url = f"{self.base_url}/api/v1{path}"
         data = json.dumps(body).encode() if body is not None else None
-        req = urllib.request.Request(
-            url,
-            data=data,
-            method=method,
-            headers={
-                "X-AUTH-YW-API-TOKEN": self._api_token,
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-            },
-        )
         # A POST is never retried: a repeated upgrade/restart would submit the task twice.
         attempts = GET_ATTEMPTS if method == "GET" else 1
-        for attempt in range(1, attempts + 1):
+        can_relogin = authenticated and self._session_token is not None
+        attempt = 1
+        while True:
+            headers = {"Content-Type": "application/json", "Accept": "application/json"}
+            if authenticated:
+                headers.update(self._auth_header())
+            req = urllib.request.Request(url, data=data, method=method, headers=headers)
             try:
                 with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT_SEC, context=self._ssl) as resp:
                     raw = resp.read()
                 return json.loads(raw) if raw else {}
             except urllib.error.HTTPError as exc:
+                # YBA reuses a session token for a day but accepts it for 12 hours, so one can die
+                # mid-run. A 401 is refused before anything runs, so this cannot submit a task twice.
+                if exc.code == 401 and can_relogin:
+                    can_relogin = False
+                    self._login()
+                    continue
                 detail = exc.read().decode("utf-8", "replace")[:2000]
                 error = RuntimeError(f"YBA {method} {path}: HTTP {exc.code}: {detail}")
                 retryable = exc.code >= 500
@@ -155,8 +193,8 @@ class YBAClient:
                 retryable = True
             if not retryable or attempt == attempts:
                 raise error from None
+            attempt += 1
             time.sleep(GET_RETRY_SLEEP_SEC)
-        raise AssertionError("unreachable")
 
     @property
     def customer_uuid(self) -> str:
