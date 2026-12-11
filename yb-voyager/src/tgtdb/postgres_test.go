@@ -27,6 +27,7 @@ import (
 	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/constants"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
 	testutils "github.com/yugabyte/yb-voyager/yb-voyager/test/utils"
@@ -587,4 +588,59 @@ func TestPostgresTargetGetTableToUniqueIndexesMap(t *testing.T) {
 	}, subsetActual)
 	_, otherSchemaExists := subsetIndexes.Get(testutils.CreateNameTupleWithTargetName("other_schema.unique_table", "public", POSTGRESQL))
 	assert.False(t, otherSchemaExists, "other_schema.unique_table must not leak into subset results")
+}
+
+func TestPostgresIdentityColumnQuoting(t *testing.T) {
+	testIdentityColumnQuoting(t, testPostgresTarget, POSTGRESQL)
+}
+
+func testIdentityColumnQuoting(t *testing.T, target *TestDB, dbType string) {
+	t.Helper()
+	require.NoError(t, target.InitConnPool())
+
+	const schema = "test_identity_cycle"
+	_, err := target.Exec("CREATE SCHEMA " + schema)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := target.Exec("DROP SCHEMA " + schema + " CASCADE")
+		assert.NoError(t, err)
+	})
+
+	for _, testCase := range []struct {
+		table         string
+		columnSQL     string
+		catalogColumn string
+	}{
+		{table: "Lowercase", columnSQL: "lowercase_id", catalogColumn: "lowercase_id"},
+		{table: "MixedCase", columnSQL: `"MixedCase"`, catalogColumn: "MixedCase"},
+		{table: "Space", columnSQL: `"row id"`, catalogColumn: "row id"},
+		{table: "ReservedKeyword", columnSQL: `"select"`, catalogColumn: "select"},
+		{table: "EmbeddedDoubleQuote", columnSQL: `"row""id"`, catalogColumn: `row"id`},
+	} {
+		t.Run(testCase.table, func(t *testing.T) {
+			objectName := sqlname.NewObjectName(dbType, "public", schema, testCase.table)
+			tableName := sqlname.NameTuple{TargetName: objectName, CurrentName: objectName}
+			tables := []sqlname.NameTuple{tableName}
+			_, err := target.Exec(fmt.Sprintf(`CREATE TABLE %s (
+				id INT GENERATED ALWAYS AS IDENTITY,
+				%s INT GENERATED ALWAYS AS IDENTITY
+			)`, tableName.ForUserQuery(), testCase.columnSQL))
+			require.NoError(t, err)
+
+			checkGeneration := func(generation string) *utils.StructMap[sqlname.NameTuple, []string] {
+				columnsByTable, err := target.GetIdentityColumnNamesForTables(tables, generation)
+				require.NoError(t, err)
+				columns, ok := columnsByTable.Get(tableName)
+				require.True(t, ok, "expected %s identity columns", generation)
+				require.ElementsMatch(t, []string{"id", testCase.catalogColumn}, columns)
+				return columnsByTable
+			}
+
+			alwaysColumns := checkGeneration(constants.IDENTITY_GENERATION_ALWAYS)
+			require.NoError(t, target.DisableGeneratedAlwaysAsIdentityColumns(alwaysColumns))
+			checkGeneration(constants.IDENTITY_GENERATION_BY_DEFAULT)
+			require.NoError(t, target.EnableGeneratedAlwaysAsIdentityColumns(alwaysColumns))
+			checkGeneration(constants.IDENTITY_GENERATION_ALWAYS)
+		})
+	}
 }
