@@ -15,6 +15,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 
@@ -61,8 +65,9 @@ public class YbExporterConsumer extends BaseChangeConsumer {
     Object flushingSnapshotFilesLock = new Object();
     private static final Integer ObjectMapperMaxStringLength = 500_000_000;
 
-    // Lock file
     private File lockFile;
+    // Must stay referenced for the JVM's lifetime: if the channel is closed or garbage-collected, the lock is released.
+    private FileChannel lockChannel;
 
     public YbExporterConsumer(String dataDir) {
         this.dataDir = dataDir;
@@ -82,14 +87,7 @@ public class YbExporterConsumer extends BaseChangeConsumer {
             ybGRPCConnectorEnabled = config.getValue("debezium.source.grpc.connector.enabled", Boolean.class);
         }
         lockFile = new File(exportDir, String.format(".debezium_%s.lck", exporterRole));
-        
-        // Acquire lock file at startup
         acquireLockFile();
-
-        // Register shutdown hook to release lock on exit
-        Runtime.getRuntime().addShutdownHook(new Thread(() -> {
-            releaseLockFile();
-        }));
 
         exportStatus = ExportStatus.getInstance(dataDir);
         exportStatus.setSourceType(sourceType);
@@ -117,87 +115,31 @@ public class YbExporterConsumer extends BaseChangeConsumer {
     }
 
     /**
-     * Reads the lock file and checks if the PID is still running.
-     * If the PID is not running, it deletes the lock file.
-     * If the PID is running, it throws an IllegalStateException.
-     */
-    private void checkExistingLockFile() {
-        if (!lockFile.exists()) {
-            return; // No lock file exists, nothing to check
-        }
-        try {
-            String lockContent = Files.readString(lockFile.toPath());
-            String[] lines = lockContent.split("\n");
-            if (lines == null || lines.length == 0) {
-                // If the lock file is empty, error out
-                String msg = String.format("Lock file {} is empty.", lockFile.getAbsolutePath());
-                throw new IllegalStateException(msg);
-            }
-            String pid = lines[0].trim();
-            // Check if the PID is a valid number
-            LOGGER.info("Lock file {} exists with PID: {}", lockFile.getAbsolutePath(), pid);
-            //Parse PID and check if the process is running
-            try {
-                long pidLong = Long.parseLong(pid);
-                // Check if the process with this PID is running
-                if (ProcessHandle.of(pidLong).isPresent()) {
-                    // Process is running, error out
-                    String msg = String.format("Lock file %s already exists and process with PID %s is running. Another process may be running for this dataDir. Terminate the process on the pid %s and re-run the command", lockFile.getAbsolutePath(), pid, pid);
-                    LOGGER.error(msg);
-                    throw new IllegalStateException(msg);
-                } else {
-                    // Process is not running, we can safely delete the lock file
-                    LOGGER.warn("Lock file {} exists but process with PID {} is not running. Deleting it.", lockFile.getAbsolutePath(), pid);
-                    releaseLockFile();
-                }
-            } catch (NumberFormatException e) {
-                // If PID is not a valid number, throw an error
-                String msg = String.format("Invalid PID in lock file {}: {}.", lockFile.getAbsolutePath(), pid);
-                throw new IllegalStateException(msg, e);
-            }
-            
-        } catch (IOException e) {
-            String msg = String.format("Error reading lock file %s: %s", lockFile.getAbsolutePath(), e.getMessage());
-            LOGGER.error(msg, e);
-            throw new IllegalStateException(msg, e);
-        }
-    }
-    /**
-     * Acquires a lock file in the dataDir with <exporter-role>.lck and stores the pid of the process 
-     * Fails if already locked.
+     * Takes an OS-level lock on <exportDir>/.debezium_<exporter-role>.lck and writes this process's PID into it.
+     * Fails if another process holds the lock.
      */
     private void acquireLockFile() {
-        checkExistingLockFile();
+        // The lock is held until this process exits (the kernel releases it even on SIGKILL), and the file is
+        // never deleted: releasing at shutdown start let a still-flushing JVM overlap with its replacement.
         try {
-            // Create the lock file
-            boolean created = lockFile.createNewFile();
-            if (!created) {
-                String msg = String.format("Failed to create lock file %s. Another process may be running.", lockFile.getAbsolutePath());
+            lockChannel = FileChannel.open(lockFile.toPath(), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            FileLock lock = lockChannel.tryLock();
+            if (lock == null) {
+                String holderPid = Files.readString(lockFile.toPath()).trim();
+                String msg = String.format("Lock file %s is held by another debezium process with PID %s. Wait for it to exit or terminate the process on the pid %s and re-run the command",
+                        lockFile.getAbsolutePath(), holderPid, holderPid);
                 LOGGER.error(msg);
                 throw new IllegalStateException(msg);
             }
-            //write PID to check later if the PID is still running
             String pid = String.valueOf(ProcessHandle.current().pid());
-            Files.writeString(lockFile.toPath(), pid + "\n", StandardOpenOption.WRITE);
-            LOGGER.info("Acquired lock file: {} for PID: %s", lockFile.getAbsolutePath(), pid);
+            lockChannel.truncate(0);
+            lockChannel.write(ByteBuffer.wrap((pid + "\n").getBytes(StandardCharsets.UTF_8)), 0);
+            lockChannel.force(true);
+            LOGGER.info("Acquired lock file: {} for PID: {}", lockFile.getAbsolutePath(), pid);
         } catch (IOException e) {
-            String msg = String.format("Error creating lock file %s: %s", lockFile.getAbsolutePath(), e.getMessage());
+            String msg = String.format("Error acquiring lock file %s: %s", lockFile.getAbsolutePath(), e.getMessage());
             LOGGER.error(msg, e);
             throw new IllegalStateException(msg, e);
-        }
-    }
-
-    /**
-     * Releases (deletes) the lock file if it exists.
-     */
-    private void releaseLockFile() {
-        if (lockFile != null && lockFile.exists()) {
-            try {
-                Files.delete(lockFile.toPath());
-                LOGGER.info("Released lock file: {}", lockFile.getAbsolutePath());
-            } catch (IOException e) {
-                LOGGER.warn("Failed to delete lock file {}: {}", lockFile.getAbsolutePath(), e.getMessage());
-            }
         }
     }
 
