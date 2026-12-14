@@ -254,7 +254,10 @@ func shouldSkipDDL(stmt string, objType string) (bool, error) {
 		return false, nil
 	}
 
-	skipReplicaIdentity := strings.Contains(stmt, "ALTER TABLE") && strings.Contains(stmt, "REPLICA IDENTITY")
+	// AMP keeps the source's REPLICA IDENTITY: fall-back streams from AMP with the PostgreSQL connector,
+	// which needs the old row image of updates and deletes.
+	skipReplicaIdentity := tconf.TargetDBType != YUGABYTEDB_AMP &&
+		strings.Contains(stmt, "ALTER TABLE") && strings.Contains(stmt, "REPLICA IDENTITY")
 	if skipReplicaIdentity {
 		return true, nil
 	}
