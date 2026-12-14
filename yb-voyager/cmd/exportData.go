@@ -929,7 +929,7 @@ func exportData() (failure error) {
 						utils.ErrExit("failed to delete stream id after data export: %w", err)
 					}
 				} else {
-					fmt.Println("Deleting YB replication slot and publication...")
+					fmt.Println("Deleting replication slot and publication on the target...")
 					err = deleteTargetReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, source)
 					if err != nil {
 						utils.ErrExit("failed to delete replication slot and publication after data export: %w", err)

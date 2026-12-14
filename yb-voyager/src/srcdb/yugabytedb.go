@@ -921,24 +921,23 @@ func (yb *YugabyteDB) GetReplicationConnection() (*pgconn.PgConn, error) {
 	return pgconn.Connect(context.Background(), yb.getConnectionUri()+"&replication=database")
 }
 
-func (yb *YugabyteDB) CreateOrGetLogicalReplicationSlot(conn *pgconn.PgConn, replicationSlotName string) (string, error) {
+func (yb *YugabyteDB) CreateOrGetLogicalReplicationSlot(conn *pgconn.PgConn, replicationSlotName string) error {
 	exists, err := yb.CheckIfReplicationSlotExists(replicationSlotName)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if exists {
 		log.Infof("replication slot %s already exists, skipping creation", replicationSlotName)
-		return replicationSlotName, nil
+		return nil
 	}
 
 	log.Infof("creating replication slot %s", replicationSlotName)
-	res, err := pglogrepl.CreateReplicationSlot(context.Background(), conn, replicationSlotName, "yboutput",
+	_, err = pglogrepl.CreateReplicationSlot(context.Background(), conn, replicationSlotName, "yboutput",
 		pglogrepl.CreateReplicationSlotOptions{Mode: pglogrepl.LogicalReplication})
 	if err != nil {
-		return "", fmt.Errorf("create replication slot: %w", err)
+		return fmt.Errorf("create replication slot: %w", err)
 	}
-
-	return res.SlotName, nil
+	return nil
 }
 
 func (yb *YugabyteDB) DropLogicalReplicationSlot(conn *pgconn.PgConn, replicationSlotName string) error {
@@ -976,7 +975,7 @@ func (yb *YugabyteDB) DropLogicalReplicationSlot(conn *pgconn.PgConn, replicatio
 	return nil
 }
 
-func (yb *YugabyteDB) CreateOrGetPublicationAndReplicationSlot(publicationName string, replicationSlotName string, tableList []sqlname.NameTuple) error {
+func (yb *YugabyteDB) CreateOrGetReplicationSlotAndPublication(replicationSlotName string, publicationName string, tableList []sqlname.NameTuple) error {
 	replicationConn, err := yb.GetReplicationConnection()
 	if err != nil {
 		return fmt.Errorf("create replication connection: %w", err)
@@ -995,7 +994,7 @@ func (yb *YugabyteDB) CreateOrGetPublicationAndReplicationSlot(publicationName s
 	if err != nil {
 		return fmt.Errorf("create publication: %w", err)
 	}
-	_, err = yb.CreateOrGetLogicalReplicationSlot(replicationConn, replicationSlotName)
+	err = yb.CreateOrGetLogicalReplicationSlot(replicationConn, replicationSlotName)
 	if err != nil {
 		return fmt.Errorf("create replication slot: %w", err)
 	}

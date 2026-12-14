@@ -701,7 +701,7 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 	}
 
 	if msr.ExportFromTargetFallBackStarted || msr.ExportFromTargetFallForwardStarted {
-		fmt.Println("deleting yb replication slot and publication")
+		fmt.Println("deleting replication slot and publication on the target")
 		sourceYB := srcdb.Source{
 			DBType:         tconf.TargetDBType,
 			Host:           tconf.Host,
@@ -720,12 +720,12 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 		}
 		err = sourceYB.DB().Connect()
 		if err != nil {
-			utils.ErrExit("connecting to YB as source db for deleting replication slot and publication: %w", err)
+			utils.ErrExit("connecting to the target db for deleting replication slot and publication: %w", err)
 		}
 		defer sourceYB.DB().Disconnect()
 		err = deleteTargetReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, sourceYB)
 		if err != nil {
-			utils.ErrExit("deleting yb replication slot and publication: %w", err)
+			utils.ErrExit("deleting replication slot and publication on the target: %w", err)
 		}
 	}
 
@@ -741,7 +741,6 @@ func deleteTargetReplicationSlotAndPublication(replicationSlotName string, publi
 	if !ok {
 		return goerrors.Errorf("%s does not support dropping the target replication slot and publication", source.DBType)
 	}
-	log.Infof("deleting target replication slot %q and publication %q", replicationSlotName, publicationName)
 	return slotManager.DropReplicationSlotAndPublication(replicationSlotName, publicationName)
 }
 

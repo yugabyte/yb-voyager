@@ -699,7 +699,7 @@ func createTargetReplicationSlotAndPublication(tableList []sqlname.NameTuple, le
 	if !ok {
 		return goerrors.Errorf("%s does not support creating a replication slot and publication for export data from target", source.DBType)
 	}
-	// a publication must not list both a partitioned table and its leaf partitions
+	// Roots are left out: a partitioned table in a publication publishes all of its leaf partitions, even those not in the table list.
 	publicationTableList := lo.Filter(tableList, func(table sqlname.NameTuple, _ int) bool {
 		_, isPartitionedRoot := leafPartitions.Get(table)
 		return !isPartitionedRoot
@@ -707,9 +707,9 @@ func createTargetReplicationSlotAndPublication(tableList []sqlname.NameTuple, le
 
 	publicationName := "voyager_dbz_publication_" + strings.ReplaceAll(migrationUUID.String(), "-", "_")
 	replicationSlotName := fmt.Sprintf("voyager_%s", strings.ReplaceAll(migrationUUID.String(), "-", "_"))
-	err := slotManager.CreateOrGetPublicationAndReplicationSlot(publicationName, replicationSlotName, publicationTableList)
+	err := slotManager.CreateOrGetReplicationSlotAndPublication(replicationSlotName, publicationName, publicationTableList)
 	if err != nil {
-		return fmt.Errorf("create or get publication and replication slot: %w", err)
+		return fmt.Errorf("create or get replication slot and publication: %w", err)
 	}
 	yellowBold := color.New(color.FgYellow, color.Bold)
 	utils.PrintAndLog(yellowBold.Sprintf("Created replication slot '%s' on target database. "+
