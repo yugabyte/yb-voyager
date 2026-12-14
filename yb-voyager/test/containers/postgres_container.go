@@ -98,7 +98,12 @@ func (pg *PostgresContainer) Start(ctx context.Context) (err error) {
 		req.Cmd = append([]string{"postgres"}, pgLiveServerArgs...)
 	}
 	if pg.DBType == YUGABYTEDB_AMP {
-		err = useFakeYugabyteDBAmpImage(&req)
+		buildContextDir, err := useFakeYugabyteDBAmpImage(&req)
+		defer func() {
+			if err := os.RemoveAll(buildContextDir); err != nil {
+				log.Warnf("remove fake yb-amp build context %s: %v", buildContextDir, err)
+			}
+		}()
 		if err != nil {
 			return err
 		}

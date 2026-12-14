@@ -87,7 +87,7 @@ type TestConfig struct {
 	CleanupSQL []string // DROP statements
 }
 
-type databaseCreator interface {
+type databaseManager interface {
 	CreateDatabase(dbName string) error
 	DropDatabase(dbName string) error
 }
@@ -162,7 +162,7 @@ func (lm *LiveMigrationTest) SetupContainers(ctx context.Context) error {
 		}
 	}
 	if lm.config.TargetDB.Type != "" && lm.config.TargetDB.DatabaseName != "" {
-		target, ok := lm.targetContainer.(databaseCreator)
+		target, ok := lm.targetContainer.(databaseManager)
 		if !ok {
 			return goerrors.Errorf("target container %T cannot create databases", lm.targetContainer)
 		}
@@ -258,7 +258,7 @@ func (lm *LiveMigrationTest) Cleanup() {
 			lm.t.Logf("failed to drop source database: %v", err)
 		}
 	}
-	if target, ok := lm.targetContainer.(databaseCreator); ok && lm.config.TargetDB.DatabaseName != "" {
+	if target, ok := lm.targetContainer.(databaseManager); ok && lm.config.TargetDB.DatabaseName != "" {
 		err := target.DropDatabase(lm.config.TargetDB.DatabaseName)
 		if err != nil {
 			lm.t.Logf("failed to drop target database: %v", err)

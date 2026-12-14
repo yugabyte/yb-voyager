@@ -17,10 +17,10 @@ var fakeYugabyteDBAmpBuildContext embed.FS
 
 // useFakeYugabyteDBAmpImage turns a PostgreSQL container request into one for the fake AMP image. The
 // build context is written out because tests run from each package's directory, not the repo root.
-func useFakeYugabyteDBAmpImage(req *testcontainers.ContainerRequest) error {
-	contextDir, err := os.MkdirTemp("", "fake_yb_amp")
+func useFakeYugabyteDBAmpImage(req *testcontainers.ContainerRequest) (contextDir string, err error) {
+	contextDir, err = os.MkdirTemp("", "fake_yb_amp")
 	if err != nil {
-		return fmt.Errorf("create build context dir for the fake yb-amp image: %w", err)
+		return "", fmt.Errorf("create build context dir for the fake yb-amp image: %w", err)
 	}
 	err = fs.WalkDir(fakeYugabyteDBAmpBuildContext, "fake_yb_amp", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
@@ -33,19 +33,20 @@ func useFakeYugabyteDBAmpImage(req *testcontainers.ContainerRequest) error {
 		return os.WriteFile(filepath.Join(contextDir, filepath.Base(path)), content, 0644)
 	})
 	if err != nil {
-		return fmt.Errorf("write build context for the fake yb-amp image: %w", err)
+		return contextDir, fmt.Errorf("write build context for the fake yb-amp image: %w", err)
 	}
 
 	req.Image = ""
 	req.FromDockerfile = testcontainers.FromDockerfile{
-		Context:   contextDir,
-		Repo:      "voyager-fake-yb-amp",
-		Tag:       fakeYugabyteDBAmpPGVersion,
-		KeepImage: true,
+		Context:       contextDir,
+		Repo:          "voyager-fake-yb-amp",
+		Tag:           fakeYugabyteDBAmpPGVersion,
+		KeepImage:     true,
+		PrintBuildLog: true,
 	}
 	if len(req.Cmd) == 0 {
 		req.Cmd = []string{"postgres"}
 	}
 	req.Cmd = append(req.Cmd, "-c", "shared_preload_libraries=yb_amp_test_marker")
-	return nil
+	return contextDir, nil
 }

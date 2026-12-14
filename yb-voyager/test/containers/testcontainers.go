@@ -235,6 +235,9 @@ func setContainerConfigDefaultsIfNotProvided(dbType string, config *ContainerCon
 	case YUGABYTEDB_AMP:
 		config.User = lo.Ternary(config.User == "", "ybvoyager", config.User)
 		config.Password = lo.Ternary(config.Password == "", "passsword", config.Password)
+		if config.DBVersion != "" && config.DBVersion != fakeYugabyteDBAmpPGVersion {
+			panic(fmt.Sprintf("the fake yugabytedb-amp container is PostgreSQL %s only, got DBVersion %q", fakeYugabyteDBAmpPGVersion, config.DBVersion))
+		}
 		config.DBVersion = fakeYugabyteDBAmpPGVersion
 		config.Schema = lo.Ternary(config.Schema == "", "public", config.Schema)
 		config.DBName = lo.Ternary(config.DBName == "", "postgres", config.DBName)

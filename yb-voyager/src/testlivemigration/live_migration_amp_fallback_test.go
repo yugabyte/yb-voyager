@@ -40,6 +40,7 @@ const (
 	ampOrdersTable     = `"amp_fb"."orders"`
 	ampOrderItemsTable = `"amp_fb"."OrderItems"`
 	ampEventsTable     = `"amp_fb"."events"`
+	ampAuditLogTable   = `"amp_fb"."audit_log"`
 )
 
 var ampFallbackTables = []struct {
@@ -49,10 +50,12 @@ var ampFallbackTables = []struct {
 	{ampOrdersTable, "id"},
 	{ampOrderItemsTable, "item_id"},
 	{ampEventsTable, "id, region, created"},
+	{ampAuditLogTable, "id"},
 }
 
-// newAmpFallbackTest covers a plain table with a SERIAL key, a case-sensitive table with an identity
-// key, and a two-level partitioned table, each with 10 snapshot rows.
+// newAmpFallbackTest covers a plain table with a SERIAL key, a case-sensitive table with a BY DEFAULT
+// identity key, a table with an ALWAYS identity key (which voyager relaxes and restores around
+// cutover), and a two-level partitioned table, each with 10 snapshot rows.
 func newAmpFallbackTest(t *testing.T, dbName string) *LiveMigrationTest {
 	return NewLiveMigrationTest(t, &TestConfig{
 		SourceDB: ContainerConfig{
@@ -91,6 +94,10 @@ func newAmpFallbackTest(t *testing.T, dbName string) *LiveMigrationTest {
 			`CREATE TABLE amp_fb.events_us_2025 PARTITION OF amp_fb.events_us FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');`,
 			`CREATE TABLE amp_fb.events_us_2026 PARTITION OF amp_fb.events_us FOR VALUES FROM ('2026-01-01') TO ('2027-01-01');`,
 			`CREATE TABLE amp_fb.events_eu PARTITION OF amp_fb.events FOR VALUES IN ('eu');`,
+			`CREATE TABLE amp_fb.audit_log (
+				id INT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+				note TEXT
+			);`,
 		},
 		SourceSetupSchemaSQL: []string{
 			`ALTER TABLE amp_fb.orders REPLICA IDENTITY FULL;`,
@@ -100,6 +107,7 @@ func newAmpFallbackTest(t *testing.T, dbName string) *LiveMigrationTest {
 			`ALTER TABLE amp_fb.events_us_2025 REPLICA IDENTITY FULL;`,
 			`ALTER TABLE amp_fb.events_us_2026 REPLICA IDENTITY FULL;`,
 			`ALTER TABLE amp_fb.events_eu REPLICA IDENTITY FULL;`,
+			`ALTER TABLE amp_fb.audit_log REPLICA IDENTITY FULL;`,
 		},
 		InitialDataSQL: []string{
 			`INSERT INTO amp_fb.orders (name, amount) SELECT 'order_' || i, i * 1.5 FROM generate_series(1, 10) i;`,
@@ -107,6 +115,7 @@ func newAmpFallbackTest(t *testing.T, dbName string) *LiveMigrationTest {
 			`INSERT INTO amp_fb.events SELECT i, CASE WHEN i % 2 = 0 THEN 'us' ELSE 'eu' END,
 				CASE WHEN i % 4 = 0 THEN DATE '2026-03-01' ELSE DATE '2025-03-01' END, 'event_' || i
 			FROM generate_series(1, 10) i;`,
+			`INSERT INTO amp_fb.audit_log (note) SELECT 'audit_' || i FROM generate_series(1, 10) i;`,
 		},
 		SourceDeltaSQL: []string{
 			`INSERT INTO amp_fb.orders (name, amount) SELECT 'order_' || i, i * 1.5 FROM generate_series(11, 15) i;`,
@@ -114,6 +123,7 @@ func newAmpFallbackTest(t *testing.T, dbName string) *LiveMigrationTest {
 			`DELETE FROM amp_fb.orders WHERE id = 10;`,
 			`INSERT INTO amp_fb."OrderItems" ("Qty", note) SELECT i, 'item_' || i FROM generate_series(11, 15) i;`,
 			`INSERT INTO amp_fb.events SELECT i, 'us', DATE '2026-06-01', 'event_' || i FROM generate_series(11, 15) i;`,
+			`INSERT INTO amp_fb.audit_log (note) SELECT 'audit_' || i FROM generate_series(11, 15) i;`,
 		},
 		CleanupSQL: []string{
 			`DROP SCHEMA IF EXISTS amp_fb CASCADE;`,
@@ -125,6 +135,7 @@ var ampForwardChanges = map[string]ChangesCount{
 	ampOrdersTable:     {Inserts: 5, Updates: 3, Deletes: 1},
 	ampOrderItemsTable: {Inserts: 5, Updates: 0, Deletes: 0},
 	ampEventsTable:     {Inserts: 5, Updates: 0, Deletes: 0},
+	ampAuditLogTable:   {Inserts: 5, Updates: 0, Deletes: 0},
 }
 
 // startAmpMigrationAndCutoverWithFallback runs PG -> AMP live migration through cutover to target
@@ -151,6 +162,7 @@ func startAmpMigrationAndCutoverWithFallback(t *testing.T, lm *LiveMigrationTest
 		ampOrdersTable:     10,
 		ampOrderItemsTable: 10,
 		ampEventsTable:     10,
+		ampAuditLogTable:   10,
 	}, 120)
 	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
 
@@ -166,8 +178,8 @@ func startAmpMigrationAndCutoverWithFallback(t *testing.T, lm *LiveMigrationTest
 	testutils.FatalIfError(t, err, "failed to wait for cutover to target complete")
 }
 
-// The plan relies on import schema keeping the source's REPLICA IDENTITY FULL on AMP; without it the
-// PostgreSQL connector emits no old row image and fall-back updates and deletes cannot be applied.
+// Fall-back needs import schema to keep REPLICA IDENTITY FULL on AMP; without it pgoutput sends no old
+// row image for updates and deletes.
 func assertAmpTablesHaveFullReplicaIdentity(t *testing.T, lm *LiveMigrationTest) {
 	err := lm.WithTargetConn(func(target *sql.DB) error {
 		rows, err := target.Query(`SELECT c.relname, c.relreplident FROM pg_class c
@@ -187,6 +199,7 @@ func assertAmpTablesHaveFullReplicaIdentity(t *testing.T, lm *LiveMigrationTest)
 		}
 		assert.Equal(t, map[string]string{
 			"OrderItems":     "f",
+			"audit_log":      "f",
 			"events":         "f",
 			"events_eu":      "f",
 			"events_us":      "f",
@@ -262,6 +275,7 @@ func TestAmpLiveMigrationWithFallback(t *testing.T) {
 		`INSERT INTO amp_fb.events VALUES (100, 'eu', DATE '2026-07-01', 'amp_event');`,
 		`UPDATE amp_fb.events SET payload = 'updated_on_amp' WHERE id = 4;`,
 		`DELETE FROM amp_fb.events WHERE id = 1;`,
+		`INSERT INTO amp_fb.audit_log (note) SELECT 'amp_audit_' || i FROM generate_series(1, 2) i;`,
 	)
 	testutils.FatalIfError(t, err, "failed to execute changes on AMP")
 
@@ -269,6 +283,7 @@ func TestAmpLiveMigrationWithFallback(t *testing.T) {
 		ampOrdersTable:     {Inserts: 4, Updates: 2, Deletes: 1},
 		ampOrderItemsTable: {Inserts: 3, Updates: 1, Deletes: 0},
 		ampEventsTable:     {Inserts: 1, Updates: 1, Deletes: 1},
+		ampAuditLogTable:   {Inserts: 2, Updates: 0, Deletes: 0},
 	}, 180, 2)
 	testutils.FatalIfError(t, err, "failed to wait for fall-back streaming complete")
 	validateAmpDataConsistency(t, lm)
@@ -285,7 +300,7 @@ func TestAmpLiveMigrationWithFallback(t *testing.T) {
 
 	// The source sequences must continue after the highest values generated on AMP.
 	err = lm.WithSourceConn(func(source *sql.DB) error {
-		var maxOrderID, newOrderID, maxItemID, newItemID int
+		var maxOrderID, newOrderID, maxItemID, newItemID, maxAuditID, newAuditID int
 		if err := source.QueryRow(`SELECT max(id) FROM amp_fb.orders`).Scan(&maxOrderID); err != nil {
 			return err
 		}
@@ -298,8 +313,16 @@ func TestAmpLiveMigrationWithFallback(t *testing.T) {
 		if err := source.QueryRow(`INSERT INTO amp_fb."OrderItems" ("Qty") VALUES (1) RETURNING item_id`).Scan(&newItemID); err != nil {
 			return err
 		}
+		if err := source.QueryRow(`SELECT max(id) FROM amp_fb.audit_log`).Scan(&maxAuditID); err != nil {
+			return err
+		}
+		// Fails if cutover to source left the ALWAYS identity relaxed or its sequence behind.
+		if err := source.QueryRow(`INSERT INTO amp_fb.audit_log (note) VALUES ('after_fallback') RETURNING id`).Scan(&newAuditID); err != nil {
+			return err
+		}
 		assert.Greater(t, newOrderID, maxOrderID)
 		assert.Greater(t, newItemID, maxItemID)
+		assert.Greater(t, newAuditID, maxAuditID)
 		return nil
 	})
 	testutils.FatalIfError(t, err, "failed to validate sequence restoration on the source")
@@ -309,16 +332,18 @@ func TestAmpLiveMigrationWithFallback(t *testing.T) {
 }
 
 // TestAmpLiveMigrationWithFallbackExporterRestart pins that a restarted export data from target
-// reuses the AMP replication slot instead of re-creating it: changes made on AMP while the exporter
-// is down are streamed after the restart, with nothing lost or applied twice. A restart with
-// --transaction-ordering is refused, since the PostgreSQL connector has no such setting.
+// reuses the AMP replication slot and publication instead of re-creating them: the changes made on AMP
+// while the exporter is down are streamed after the restart, which only a reused slot can do, with
+// nothing lost or applied twice. A restart with --transaction-ordering is refused, since the
+// PostgreSQL connector has no such setting. End migration, run while the exporter is streaming, drops
+// the slot and publication from AMP.
 func TestAmpLiveMigrationWithFallbackExporterRestart(t *testing.T) {
 	t.Parallel()
 	lm := newAmpFallbackTest(t, "amp_fallback_restart")
 	defer lm.Cleanup()
 
 	startAmpMigrationAndCutoverWithFallback(t, lm)
-	slotName, _ := getAmpReplicationSlotAndPublication(t, lm)
+	slotName, publicationName := getAmpReplicationSlotAndPublication(t, lm)
 
 	err := lm.ExecuteOnTarget(`INSERT INTO amp_fb.orders (name, amount) SELECT 'before_restart_' || i, i FROM generate_series(1, 3) i;`)
 	testutils.FatalIfError(t, err, "failed to execute changes on AMP")
@@ -340,8 +365,12 @@ func TestAmpLiveMigrationWithFallbackExporterRestart(t *testing.T) {
 	slotExists, err := lm.CheckIfReplicationSlotExists(slotName, "target")
 	testutils.FatalIfError(t, err, "failed to check the fall-back replication slot on AMP")
 	require.True(t, slotExists, "replication slot %s must survive the exporter stopping", slotName)
+	require.True(t, ampPublicationExists(t, lm, publicationName), "publication %s must survive the exporter stopping", publicationName)
 
-	err = lm.StartExportDataFromTarget(false, map[string]string{"--transaction-ordering": "false"})
+	// Bounded wait: if the refusal regressed, the exporter would stream instead of exiting.
+	err = lm.StartExportDataFromTarget(true, map[string]string{"--transaction-ordering": "false"})
+	require.NoError(t, err)
+	err = lm.exportFromTargetCmd.WaitForAsyncCompletion(2*time.Minute, 30*time.Second)
 	require.Error(t, err)
 	assert.Contains(t, lm.exportFromTargetCmd.Stdout()+lm.exportFromTargetCmd.Stderr(),
 		"--transaction-ordering (transaction-ordering in the config file) is not applicable for --target-db-type yugabytedb-amp")
@@ -354,9 +383,14 @@ func TestAmpLiveMigrationWithFallbackExporterRestart(t *testing.T) {
 	}, 180, 2)
 	testutils.FatalIfError(t, err, "failed to wait for fall-back streaming after the restart")
 	validateAmpDataConsistency(t, lm)
+	assert.True(t, ampPublicationExists(t, lm, publicationName), "publication %s should be reused after the restart", publicationName)
 
-	restartedSlotName, _ := getAmpReplicationSlotAndPublication(t, lm)
-	assert.Equal(t, slotName, restartedSlotName)
+	err = lm.EndMigration(nil, false)
+	testutils.FatalIfError(t, err, "failed to end migration")
+	slotExists, err = lm.CheckIfReplicationSlotExists(slotName, "target")
+	testutils.FatalIfError(t, err, "failed to check the fall-back replication slot on AMP")
+	assert.False(t, slotExists, "end migration should drop replication slot %s from AMP", slotName)
+	assert.False(t, ampPublicationExists(t, lm, publicationName), "end migration should drop publication %s from AMP", publicationName)
 }
 
 // TestAmpLiveMigrationFallbackGuardrails pins the AMP-only restrictions: import data to source-replica
@@ -396,8 +430,11 @@ func TestAmpLiveMigrationFallbackGuardrails(t *testing.T) {
 		"--source-replica-db-name", sourceConfig.DBName,
 		"--disable-pb", "true",
 		"--yes",
-	}, nil, false).WithT(t)
+	}, nil, true).WithT(t)
 	err = importToSourceReplica.Run()
+	require.NoError(t, err)
+	// Bounded wait: if the refusal regressed, the import would run instead of exiting.
+	err = importToSourceReplica.WaitForAsyncCompletion(2*time.Minute, 30*time.Second)
 	require.Error(t, err)
 	assert.Contains(t, importToSourceReplica.Stdout()+importToSourceReplica.Stderr(),
 		"cannot import data to source-replica. Fall-forward is not supported for --target-db-type yugabytedb-amp.")
@@ -465,6 +502,7 @@ func TestAmpLiveMigrationFallbackRequiresFullReplicaIdentity(t *testing.T) {
 	// import data execs into export data from target once it has processed the cutover.
 	require.Eventually(t, func() bool { return lm.GetImportRunner().IsStopped() }, 3*time.Minute, 2*time.Second,
 		"export data from target should exit on the replica identity guardrail")
+	assert.NotEqual(t, testutils.ExitCodeSuccess, lm.GetImportRunner().ExitCode())
 	output := lm.GetImportCommandStdout() + lm.GetImportCommandStderr()
 	assert.Contains(t, output, "Tables missing replica identity full")
 	assert.Contains(t, output, `[amp_fb."orders"]`)
