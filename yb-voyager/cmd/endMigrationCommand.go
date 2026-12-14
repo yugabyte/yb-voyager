@@ -70,16 +70,13 @@ var endMigrationCmd = &cobra.Command{
 		} else {
 			utils.ErrExit("Aborting.")
 		}
-		// migrationUUID is the one the step was claimed under; the migration's
-		// meta.db is deleted below, so it is read once here.
-		endMigrationUUID := migrationUUID
-		sendMigrationEndStartedEvent(endMigrationUUID)
+		sendMigrationEndStartedEvent(migrationUUID)
 
 		if msr.IsParentMigration() && msr.LatestIterationNumber == 0 {
 			//If normal migration flow
 			utils.PrintAndLogfInfo("\nEnding migration")
 			endMigrationCommandFn(false)
-			sendMigrationEndedEvent(endMigrationUUID)
+			sendMigrationEndedEvent(migrationUUID)
 			utils.PrintAndLogfSuccess("\nEnded migration successfully")
 			return
 		}
@@ -87,7 +84,7 @@ var endMigrationCmd = &cobra.Command{
 			//If its an iteration like end migration on specific iteration do the cleanup of that iteration
 			utils.PrintAndLogfInfo("\nEnding migration")
 			endMigrationCommandFn(true)
-			sendMigrationEndedEvent(endMigrationUUID)
+			sendMigrationEndedEvent(migrationUUID)
 			utils.PrintAndLogfSuccess("\nEnded migration successfully")
 			return
 		}
@@ -141,7 +138,7 @@ var endMigrationCmd = &cobra.Command{
 		exportDir = currExportDir
 		utils.PrintAndLogfInfo("\nEnding migration for iteration 0")
 		endMigrationCommandFn(false)
-		sendMigrationEndedEvent(endMigrationUUID)
+		sendMigrationEndedEvent(migrationUUID)
 		utils.PrintAndLogfSuccess("\nEnded migration successfully for all iterations")
 
 	},

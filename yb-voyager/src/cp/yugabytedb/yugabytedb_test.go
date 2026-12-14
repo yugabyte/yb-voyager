@@ -689,8 +689,11 @@ func TestYugabyteDBStructs(t *testing.T) {
 		connMutex               sync.Mutex
 		connPool                *pgxpool.Pool
 		lastRowCountUpdate      map[string]time.Time
-		cdcCountsChan           chan ([]TableCDCCounts)
+		pendingCDCCounts        map[string]TableCDCCounts
 		lastCDCCounts           map[string]sentCDCCounts
+		cdcCountsWake           chan struct{}
+		cdcCountsWriteMu        sync.Mutex
+		writeCDCCounts          func([]TableCDCCounts) error
 		claimingEnv             stepClaimingEnv
 		heartbeatInterval       time.Duration
 		stepExecutionMu         sync.Mutex
