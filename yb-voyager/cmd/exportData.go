@@ -124,6 +124,9 @@ func exportDataCommandPreRun(cmd *cobra.Command, args []string) {
 	if err := validateSchemaSnapshotCaptureInterval(cmd); err != nil {
 		utils.ErrExit("failed to validate export flags: %w", err)
 	}
+	if _, err := parseExportDataChecksToSkip(skipExportDataChecks); err != nil {
+		utils.ErrExit("failed to validate export flags: %w", err)
+	}
 	markFlagsRequired(cmd)
 	if changeStreamingIsEnabled(exportType) {
 		useDebezium = true
@@ -767,6 +770,10 @@ func exportData() (failure error) {
 	checkSourceDBCharset()
 	saveSourceDBConfInMSR()
 	saveExportTypeInMSR()
+	checksToSkip, err := resolveExportDataChecksToSkip(metaDB, exporterRole, skipExportDataChecks)
+	if err != nil {
+		utils.ErrExit("resolve export data checks to skip: %w", err)
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -783,7 +790,7 @@ func exportData() (failure error) {
 	}
 
 	// finalizing table list and column list to be exported based on the datatypes supported by the source DB
-	finalTableList, tablesColumnList := finalizeTableAndColumnList(finalTableList, partitionsToRootTableMap)
+	finalTableList, tablesColumnList := finalizeTableAndColumnList(finalTableList, partitionsToRootTableMap, checksToSkip)
 	handleEmptyTableListForExport(finalTableList)
 
 	// Persist source STORED generated columns so import data to target can decide the CDC
@@ -983,6 +990,90 @@ func exportData() (failure error) {
 		}
 		return nil
 	}
+}
+
+var skipExportDataChecks string
+
+const exportDataCheckDeferrableConstraints = "deferrable_constraints"
+
+var exportDataSkippableChecks = []string{exportDataCheckDeferrableConstraints}
+
+func parseExportDataChecksToSkip(raw string) ([]string, error) {
+	names := utils.CsvStringToSlice(raw)
+	if unknown := lo.Without(names, exportDataSkippableChecks...); len(unknown) > 0 {
+		return nil, goerrors.Errorf("unknown --skip-checks value(s) %v; supported: %s",
+			unknown, strings.Join(exportDataSkippableChecks, ", "))
+	}
+	return names, nil
+}
+
+// resolveExportDataChecksToSkip adds this exporter's --skip-checks to the checks it recorded on
+// earlier runs and returns the combined list, so a resumed export keeps skipping them.
+func resolveExportDataChecksToSkip(mdb *metadb.MetaDB, role string, rawFlag string) ([]string, error) {
+	fromFlag, err := parseExportDataChecksToSkip(rawFlag)
+	if err != nil {
+		return nil, err
+	}
+	if isTargetDBExporter(role) {
+		err = mdb.UpdateExportDataTargetDBExporterStatusRecord(func(record *metadb.ExportDataTargetDBExporterStatusRecord) {
+			record.SkippedChecks = fromFlag
+		})
+	} else {
+		err = mdb.UpdateExportDataSourceDBExporterStatusRecord(func(record *metadb.ExportDataSourceDBExporterStatusRecord) {
+			record.SkippedChecks = fromFlag
+		})
+	}
+	if err != nil {
+		return nil, goerrors.Errorf("record skipped export data checks for %s: %w", role, err)
+	}
+	return fromFlag, nil
+}
+
+func getSourceExporterSkippedChecks(mdb *metadb.MetaDB) ([]string, error) {
+	record, err := mdb.GetExportDataSourceDBExporterStatusRecord()
+	if err != nil {
+		return nil, goerrors.Errorf("get export data source db exporter status record: %w", err)
+	}
+	// nil: the source exporter never recorded anything, e.g. an export dir from an older voyager.
+	if record == nil {
+		return nil, nil
+	}
+	return record.SkippedChecks, nil
+}
+
+func getTargetExporterSkippedChecks(mdb *metadb.MetaDB) ([]string, error) {
+	record, err := mdb.GetExportDataTargetDBExporterStatusRecord()
+	if err != nil {
+		return nil, goerrors.Errorf("get export data target db exporter status record: %w", err)
+	}
+	if record == nil {
+		return nil, nil
+	}
+	return record.SkippedChecks, nil
+}
+
+func copySkippedExportDataChecksToNextIteration(currentMetaDB *metadb.MetaDB, nextIterationMetaDB *metadb.MetaDB) error {
+	sourceSkipped, err := getSourceExporterSkippedChecks(currentMetaDB)
+	if err != nil {
+		return err
+	}
+	targetSkipped, err := getTargetExporterSkippedChecks(currentMetaDB)
+	if err != nil {
+		return err
+	}
+	err = nextIterationMetaDB.UpdateExportDataSourceDBExporterStatusRecord(func(record *metadb.ExportDataSourceDBExporterStatusRecord) {
+		record.SkippedChecks = sourceSkipped
+	})
+	if err != nil {
+		return goerrors.Errorf("copy source exporter's skipped export data checks to next iteration: %w", err)
+	}
+	err = nextIterationMetaDB.UpdateExportDataTargetDBExporterStatusRecord(func(record *metadb.ExportDataTargetDBExporterStatusRecord) {
+		record.SkippedChecks = targetSkipped
+	})
+	if err != nil {
+		return goerrors.Errorf("copy target exporter's skipped export data checks to next iteration: %w", err)
+	}
+	return nil
 }
 
 func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.CancelFunc, finalTableList []sqlname.NameTuple, tablesColumnList *utils.StructMap[sqlname.NameTuple, []string],
@@ -2344,9 +2435,9 @@ func generateGlobalExportImportArguments() []string {
 // partitionsToRootTableMap is passed in (rather than read from MSR) so that the partition-aware
 // non-PK check in reportUnsupportedTablesForLiveMigration also works on the first export run,
 // before the rename map is persisted to MSR.
-func finalizeTableAndColumnList(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string) ([]sqlname.NameTuple, *utils.StructMap[sqlname.NameTuple, []string]) {
+func finalizeTableAndColumnList(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string, checksToSkip []string) ([]sqlname.NameTuple, *utils.StructMap[sqlname.NameTuple, []string]) {
 	reportUnsupportedTablesForLiveMigration(finalTableList, partitionsToRootTableMap)
-	reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList, partitionsToRootTableMap)
+	reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList, partitionsToRootTableMap, checksToSkip)
 	err := checkTablesInvolvedInInheritance(finalTableList)
 	if err != nil {
 		utils.ErrExit("%s", err)
@@ -2424,8 +2515,12 @@ func checkTablesInvolvedInInheritance(finalTableList []sqlname.NameTuple) error 
 // boundaries, so source transactions that rely on deferring unique and primary key constraint checks (for
 // example, swapping unique values between two rows) can fail with unique and primary key constraint violations
 // on the target, blocking the streaming phase.
-func reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string) {
+func reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string, checksToSkip []string) {
 	if !changeStreamingIsEnabled(exportType) {
+		return
+	}
+	if lo.Contains(checksToSkip, exportDataCheckDeferrableConstraints) {
+		utils.PrintAndLogfWarning("Skipping the DEFERRABLE UNIQUE and PRIMARY KEY constraints check (--skip-checks includes %s).", exportDataCheckDeferrableConstraints)
 		return
 	}
 	tablesWithDeferrableUKAndPK, err := source.DB().GetTablesHavingUniqueAndPKDeferrableConstraint(finalTableList)

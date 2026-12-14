@@ -259,6 +259,12 @@ func registerExportDataFlags(cmd *cobra.Command) {
 
 	cmd.Flags().IntVar(&metricsPort, "metrics-port", 0,
 		"Port to expose Prometheus metrics on (0 disables). Serves GET /metrics.")
+
+	cmd.Flags().StringVar(&skipExportDataChecks, "skip-checks", "",
+		"comma-separated export data checks to skip. Supported: "+strings.Join(exportDataSkippableChecks, ", ")+". "+
+			exportDataCheckDeferrableConstraints+" (live migration only) skips failing the export for tables with DEFERRABLE UNIQUE or PRIMARY KEY constraints; "+
+			"skip it only if the application never relies on deferring these checks, as such transactions can fail on the target and block streaming. "+
+			"Skipped checks stay skipped when the command is resumed, and the export data from target that voyager starts after cutover skips the checks skipped in export data from source.")
 }
 
 // registerSchemaSnapshotIntervalFlag registers the periodic-capture interval.

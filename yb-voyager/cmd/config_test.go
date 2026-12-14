@@ -1090,6 +1090,7 @@ export-data-from-source:
   run-guardrails-checks: false
   disable-schema-snapshot-capture: false
   schema-snapshot-capture-interval: 10
+  skip-checks: deferrable_constraints
   disable-pb: true
   exclude-table-list: table1,table2
   table-list: table3,table4
@@ -1154,6 +1155,7 @@ func TestExportDataFromSourceConfigBinding_ConfigFileBinding(t *testing.T) {
 	assert.Equal(t, utils.BoolStr(false), source.RunGuardrailsChecks, "Run guardrails checks should match the config")
 	assert.Equal(t, utils.BoolStr(false), disableSchemaSnapshotCapture, "disable-schema-snapshot-capture should match the config")
 	assert.Equal(t, 10, schemaSnapshotCaptureInterval, "schema-snapshot-capture-interval should match the config")
+	assert.Equal(t, "deferrable_constraints", skipExportDataChecks, "skip-checks should match the config")
 	assert.Equal(t, utils.BoolStr(true), disablePb, "Disable PB should match the config")
 	assert.Equal(t, "table1,table2", source.ExcludeTableList, "Exclude table list should match the config")
 	assert.Equal(t, "table3,table4", source.TableList, "Table list should match the config")
@@ -1183,6 +1185,7 @@ func TestExportDataFromSourceConfigBinding_CLIOverridesConfig(t *testing.T) {
 		"--run-guardrails-checks", "true",
 		"--disable-schema-snapshot-capture", "true",
 		"--schema-snapshot-capture-interval", "20",
+		"--skip-checks", "",
 		"--profile", "false",
 		"--disable-pb", "false",
 		"--exclude-table-list", "table5,table6",
@@ -1249,6 +1252,7 @@ func TestExportDataFromSourceConfigBinding_CLIOverridesConfig(t *testing.T) {
 	assert.Equal(t, utils.BoolStr(true), source.RunGuardrailsChecks, "Run guardrails checks should be overridden by CLI")
 	assert.Equal(t, utils.BoolStr(true), disableSchemaSnapshotCapture, "CLI should override disable-schema-snapshot-capture")
 	assert.Equal(t, 20, schemaSnapshotCaptureInterval, "CLI should override schema-snapshot-capture-interval")
+	assert.Equal(t, "", skipExportDataChecks, "CLI should override skip-checks")
 	assert.Equal(t, utils.BoolStr(false), disablePb, "Disable PB should be overridden by CLI")
 	assert.Equal(t, "table5,table6", source.ExcludeTableList, "Exclude table list should be overridden by CLI")
 	assert.Equal(t, "table7,table8", source.TableList, "Table list should be overridden by CLI")
@@ -2981,6 +2985,7 @@ export-data-from-target:
   queue-segment-max-bytes: 10485760
   debezium-dist-dir: /tmp/debezium
   transaction-ordering: true
+  skip-checks: deferrable_constraints
 `, tmpExportDir)
 
 	configFile, configDir := setupConfigFile(t, configContent)
@@ -3026,6 +3031,7 @@ func TestExportDataFromTargetConfigBinding_ConfigFileBinding(t *testing.T) {
 	assert.Equal(t, "10485760", os.Getenv("QUEUE_SEGMENT_MAX_BYTES"), "QUEUE_SEGMENT_MAX_BYTES should match the config")
 	assert.Equal(t, "/tmp/debezium", os.Getenv("DEBEZIUM_DIST_DIR"), "DEBEZIUM_DIST_DIR should match the config")
 	assert.Equal(t, utils.BoolStr(true), transactionOrdering, "Transaction ordering should match the config")
+	assert.Equal(t, "deferrable_constraints", skipExportDataChecks, "skip-checks should match the config")
 }
 
 func TestExportDataFromTargetConfigBinding_CLIOverridesConfig(t *testing.T) {
@@ -3049,6 +3055,7 @@ func TestExportDataFromTargetConfigBinding_CLIOverridesConfig(t *testing.T) {
 		"--exclude-table-list-file-path", "/tmp/new-exclude-tables.txt",
 		"--table-list-file-path", "/tmp/new-table-list.txt",
 		"--transaction-ordering", "false",
+		"--skip-checks", "",
 		"--target-db-password", "test_password2",
 		"--target-ssl-mode", "verify-full",
 		"--target-ssl-root-cert", "/path/to/root2.pem",
@@ -3082,6 +3089,7 @@ func TestExportDataFromTargetConfigBinding_CLIOverridesConfig(t *testing.T) {
 	assert.Equal(t, "10485760", os.Getenv("QUEUE_SEGMENT_MAX_BYTES"), "QUEUE_SEGMENT_MAX_BYTES should match the config")
 	assert.Equal(t, "/tmp/debezium", os.Getenv("DEBEZIUM_DIST_DIR"), "DEBEZIUM_DIST_DIR should match the config")
 	assert.Equal(t, utils.BoolStr(false), transactionOrdering, "Transaction ordering should match the config")
+	assert.Equal(t, "", skipExportDataChecks, "CLI should override skip-checks")
 }
 
 func TestExportDataFromTargetConfigBinding_EnvOverridesConfig(t *testing.T) {

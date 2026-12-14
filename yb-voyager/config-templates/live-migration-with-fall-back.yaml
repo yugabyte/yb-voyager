@@ -371,6 +371,12 @@ export-data-from-source:
   ### Column names are matched ignoring case; if the table has columns differing only in case, write the column's exact case. Double-quote case-sensitive table names.
   # exclude-column-list: 'public.orders:note,Meta;"Sales":geom'
 
+  ### Comma-separated list of export data checks to skip. Supported: deferrable_constraints
+  ### deferrable_constraints: by default, export data fails if a table has a DEFERRABLE UNIQUE or PRIMARY KEY constraint, because
+  ### change events are applied on the target with immediate constraint checking. Skip it only if the application never relies on deferring these checks.
+  ### Skipped checks stay skipped when export data is resumed. The export data from target started after cutover skips them too.
+  # skip-checks: deferrable_constraints
+
   ### Number of Parallel Jobs to extract data from source database.
   ### Default - 4
   parallel-jobs: 4    
@@ -652,6 +658,12 @@ export-data-from-target:
   ### it must also name every column excluded in export-data-from-source.
   ### Changes made on the target to these columns are not exported. For partitioned tables, specify the root table. Primary key columns cannot be excluded.
   # exclude-column-list: 'public.orders:note,search_query'
+
+  ### Comma-separated list of export data checks to skip. Supported: deferrable_constraints
+  ### deferrable_constraints: by default, export data fails if a table has a DEFERRABLE UNIQUE or PRIMARY KEY constraint, because
+  ### change events are applied on the target with immediate constraint checking. Skip it only if the application never relies on deferring these checks.
+  ### Checks skipped in export-data-from-source are passed to this command as well. Skipped checks stay skipped when it is resumed.
+  # skip-checks: deferrable_constraints
 
   ### Log level for the command
   ### Note: This overrides the global log-level parameter for this command only.

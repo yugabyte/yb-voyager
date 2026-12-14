@@ -176,6 +176,10 @@ func initializeNextIteration() error {
 	if err != nil {
 		return err
 	}
+	err = copySkippedExportDataChecksToNextIteration(metaDB, nextIterationMetaDB)
+	if err != nil {
+		return err
+	}
 
 	//Copying the name registry file to the next iteration so that we don't re-register the names again
 	currNameRegFile := fmt.Sprintf("%s/metainfo/name_registry.json", exportDir)

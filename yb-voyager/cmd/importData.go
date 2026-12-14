@@ -437,6 +437,14 @@ func startExportDataFromSourceOnNextIteration() {
 		cmd = append(cmd, "--exclude-column-list", formatExcludeColumnList(sourceExcluded))
 	}
 
+	checks, err := getSourceExporterSkippedChecks(metaDB)
+	if err != nil {
+		utils.ErrExit("%w", err)
+	}
+	if len(checks) > 0 {
+		cmd = append(cmd, "--skip-checks", strings.Join(checks, ","))
+	}
+
 	iterationExportDir := GetIterationExportDir(currentMsr.GetIterationsDir(exportDir), currentMsr.IterationNo+1)
 	utils.PrintAndLogfPhase("\nStarting export data from source on iteration %d at %s.", currentMsr.IterationNo+1, iterationExportDir)
 	fmt.Println()
@@ -715,7 +723,11 @@ func startExportDataFromTargetIfRequired() {
 	if err != nil {
 		utils.ErrExit("%w", err)
 	}
-	cmd := generateExportDataFromTargetCommand(msr, targetExcluded)
+	sourceSkippedChecks, err := getSourceExporterSkippedChecks(metaDB)
+	if err != nil {
+		utils.ErrExit("%w", err)
+	}
+	cmd := generateExportDataFromTargetCommand(msr, targetExcluded, sourceSkippedChecks)
 
 	cmdStr := "TARGET_DB_PASSWORD=*** " + utils.ShellQuoteCommand(cmd)
 
@@ -742,7 +754,7 @@ func startExportDataFromTargetIfRequired() {
 	}
 }
 
-func generateExportDataFromTargetCommand(msr *metadb.MigrationStatusRecord, targetExcluded map[string][]string) []string {
+func generateExportDataFromTargetCommand(msr *metadb.MigrationStatusRecord, targetExcluded map[string][]string, sourceSkippedChecks []string) []string {
 	cmd := []string{"yb-voyager", "export", "data", "from", "target"}
 
 	arguments := generateGlobalExportImportArguments()
@@ -762,6 +774,9 @@ func generateExportDataFromTargetCommand(msr *metadb.MigrationStatusRecord, targ
 	// copyExcludedColumnsToNextIteration carries this set over, and the target exporter refuses a different set on resume.
 	if len(targetExcluded) > 0 {
 		cmd = append(cmd, "--exclude-column-list", formatExcludeColumnList(targetExcluded))
+	}
+	if len(sourceSkippedChecks) > 0 {
+		cmd = append(cmd, "--skip-checks", strings.Join(sourceSkippedChecks, ","))
 	}
 	if utils.DoNotPrompt {
 		cmd = append(cmd, "--yes")
