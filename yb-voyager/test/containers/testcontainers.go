@@ -148,7 +148,7 @@ func NewTestContainer(dbType string, containerConfig *ContainerConfig) TestConta
 
 	var testContainer TestContainer
 	switch dbType {
-	case POSTGRESQL:
+	case POSTGRESQL, YUGABYTEDB_AMP:
 		testContainer = &PostgresContainer{
 			ContainerConfig: *containerConfig,
 		}
@@ -229,6 +229,13 @@ func setContainerConfigDefaultsIfNotProvided(dbType string, config *ContainerCon
 		config.User = lo.Ternary(config.User == "", "ybvoyager", config.User)
 		config.Password = lo.Ternary(config.Password == "", "passsword", config.Password)
 		config.DBVersion = lo.Ternary(config.DBVersion == "", pgVersion, config.DBVersion)
+		config.Schema = lo.Ternary(config.Schema == "", "public", config.Schema)
+		config.DBName = lo.Ternary(config.DBName == "", "postgres", config.DBName)
+
+	case YUGABYTEDB_AMP:
+		config.User = lo.Ternary(config.User == "", "ybvoyager", config.User)
+		config.Password = lo.Ternary(config.Password == "", "passsword", config.Password)
+		config.DBVersion = fakeYugabyteDBAmpPGVersion
 		config.Schema = lo.Ternary(config.Schema == "", "public", config.Schema)
 		config.DBName = lo.Ternary(config.DBName == "", "postgres", config.DBName)
 

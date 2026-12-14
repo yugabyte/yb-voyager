@@ -97,6 +97,12 @@ func (pg *PostgresContainer) Start(ctx context.Context) (err error) {
 	if pg.ContainerConfig.ForLive {
 		req.Cmd = append([]string{"postgres"}, pgLiveServerArgs...)
 	}
+	if pg.DBType == YUGABYTEDB_AMP {
+		err = useFakeYugabyteDBAmpImage(&req)
+		if err != nil {
+			return err
+		}
+	}
 
 	pg.container, err = testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
 		ContainerRequest: req,
