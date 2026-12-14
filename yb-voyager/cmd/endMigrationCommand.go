@@ -737,7 +737,7 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 }
 
 func deleteTargetReplicationSlotAndPublication(replicationSlotName string, publicationName string, source srcdb.Source) error {
-	slotManager, ok := source.DB().(srcdb.TargetReplicationSlotManager)
+	slotManager, ok := source.DB().(srcdb.LogicalReplicationSlotManager)
 	if !ok {
 		return goerrors.Errorf("%s does not support dropping the target replication slot and publication", source.DBType)
 	}

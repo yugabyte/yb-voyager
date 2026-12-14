@@ -695,7 +695,7 @@ func writeDataFileDescriptor(exportDir string, status *dbzm.ExportStatus) error 
 }
 
 func createTargetReplicationSlotAndPublication(tableList []sqlname.NameTuple, leafPartitions *utils.StructMap[sqlname.NameTuple, []sqlname.NameTuple]) error {
-	slotManager, ok := source.DB().(srcdb.TargetReplicationSlotManager)
+	slotManager, ok := source.DB().(srcdb.LogicalReplicationSlotManager)
 	if !ok {
 		return goerrors.Errorf("%s does not support creating a replication slot and publication for export data from target", source.DBType)
 	}

@@ -54,8 +54,8 @@ func TestYugabyteCreateOrGetReplicationSlotAndPublication(t *testing.T) {
 		)
 	}()
 
-	slotManager, ok := testYugabyteDBSource.DB().(TargetReplicationSlotManager)
-	require.True(t, ok, "%T does not implement TargetReplicationSlotManager", testYugabyteDBSource.DB())
+	slotManager, ok := testYugabyteDBSource.DB().(LogicalReplicationSlotManager)
+	require.True(t, ok, "%T does not implement LogicalReplicationSlotManager", testYugabyteDBSource.DB())
 	tableList := []sqlname.NameTuple{
 		testutils.CreateNameTupleWithSourceName(`test_slot_pub."Orders"`, "public", testYugabyteDBSource.DBType),
 		testutils.CreateNameTupleWithSourceName("test_slot_pub.items", "public", testYugabyteDBSource.DBType),
