@@ -152,7 +152,7 @@ var cutoverToTargetCmd = &cobra.Command{
 				utils.ErrExit("fall-forward is not supported for --target-db-type %s", YUGABYTEDB_AMP)
 			}
 			if useYBgRPCConnector {
-				utils.ErrExit("--use-yb-grpc-connector is not applicable for --target-db-type %s: fall-back streams changes from it with the PostgreSQL connector", YUGABYTEDB_AMP)
+				utils.ErrExit("--use-yb-grpc-connector (use-yb-grpc-connector in the config file) is not applicable for --target-db-type %s: fall-back streams changes from it with the PostgreSQL connector", YUGABYTEDB_AMP)
 			}
 		}
 		if !msr.FallForwardEnabled {
@@ -341,7 +341,8 @@ func init() {
 		`Applicable to Fall-forward/fall-back workflows where it is required to export changes from YugabyteDB during 'export data from target'. YugabyteDB provides two types of CDC (Change Data Capture) connectors:
 Logical Connector(GA): It does not require access to internal ports. It is recommended for all deployments unless the version is less than 2024.1.1.
 gRPC Connector: Requires direct access to the cluster's internal ports—specifically, TServer (9100) and Master (7100). This connector is suitable for deployments where these ports are accessible.
-If set to true, workflow will use the gRPC connector. Otherwise, the logical connector (supported in YugabyteDB versions 2024.1.1+) is used.`)
+If set to true, workflow will use the gRPC connector. Otherwise, the logical connector (supported in YugabyteDB versions 2024.1.1+) is used.
+Not applicable for --target-db-type yugabytedb-amp.`)
 	cutoverToTargetCmd.Flags().String("source-db-password", "",
 		"source password for the schema drift pre-check. Host, port, user, database and schemas come from the migration. Alternatively, you can also specify the password by setting the environment variable SOURCE_DB_PASSWORD. If you don't provide a password via the CLI, yb-voyager will prompt you at runtime for a password. If the password contains special characters that are interpreted by the shell (for example, # and $), enclose the password in single quotes.")
 	cutoverToTargetCmd.Flags().StringVar(&skipCutoverPreChecks, "skip-pre-checks", "",
