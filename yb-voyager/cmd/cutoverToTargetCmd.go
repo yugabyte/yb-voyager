@@ -146,13 +146,13 @@ var cutoverToTargetCmd = &cobra.Command{
 			utils.ErrExit("failed to get migration UUID: %w", err)
 		}
 		sendCutoverInitiateStartedEventUnlessRequested(msr)
-		// yb-amp supports plain live migration only. Fall-back / fall-forward
-		// require streaming changes *out of* the target via YugabyteDB CDC, which
-		// a yb-amp compute does not provide. Fail fast with a clear message.
-		//lint:ignore SA5011 utils.ErrExit always exits
-		if msr.TargetDBConf != nil && msr.TargetDBConf.TargetDBType == YUGABYTEDB_AMP {
-			if bool(prepareForFallBack) || msr.FallForwardEnabled {
-				utils.ErrExit("fall-back / fall-forward are not supported for --target-db-type %s (yb-amp cannot stream changes out via YugabyteDB CDC). Use plain live migration: re-run cutover with --prepare-for-fall-back no", YUGABYTEDB_AMP)
+		isAmpTarget := isYugabyteDBAmpTarget(msr)
+		if isAmpTarget {
+			if msr.FallForwardEnabled {
+				utils.ErrExit("fall-forward is not supported for --target-db-type %s", YUGABYTEDB_AMP)
+			}
+			if useYBgRPCConnector {
+				utils.ErrExit("--use-yb-grpc-connector is not applicable for --target-db-type %s: fall-back streams changes from it with the PostgreSQL connector", YUGABYTEDB_AMP)
 			}
 		}
 		if !msr.FallForwardEnabled {
@@ -175,16 +175,16 @@ var cutoverToTargetCmd = &cobra.Command{
 				log.Infof("Migration workflow opted is live migration with fall-forward.")
 			}
 
-			// Validate YugabyteDB version for logical connector
-			if !useYBgRPCConnector {
+			switch {
+			case isAmpTarget:
+				utils.PrintAndLog("Using PostgreSQL connector for export data from target")
+			case bool(useYBgRPCConnector):
+				utils.PrintAndLog("Using YB gRPC connector for export data from target")
+			default:
 				err = validateYBVersionForLogicalConnector(msr.TargetDBConf)
 				if err != nil {
 					utils.ErrExit("%w", err)
 				}
-			}
-			if useYBgRPCConnector {
-				utils.PrintAndLog("Using YB gRPC connector for export data from target")
-			} else {
 				utils.PrintAndLog("Using YB Logical Replication connector for export data from target")
 			}
 		} else {
