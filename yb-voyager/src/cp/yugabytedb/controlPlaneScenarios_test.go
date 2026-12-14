@@ -622,9 +622,10 @@ func scLiveMigration(t *testing.T, db *sql.DB) {
 		c.ArchiveChangesStarted(&cp.ArchiveChangesStartedEvent{BaseEvent: s.base("ARCHIVE CHANGES")})
 	})
 
-	// Streaming ticks. The first write per table lands; a changed count within
-	// CDC_COUNTS_MIN_INTERVAL of it is dropped, so only the final counts below
-	// decide the end state.
+	// Streaming ticks. The first counts per table are written; a changed count
+	// within CDC_COUNTS_MIN_INTERVAL of that write is skipped, or replaces the
+	// first counts if they are not written yet. Either way only the final
+	// counts below decide the end state.
 	export.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
 		s.cdcCounts("EXPORT CHANGES", "orders", 3, 1, 0, false),
 		s.cdcCounts("EXPORT CHANGES", "customers", 1, 0, 0, false),
@@ -794,7 +795,7 @@ func scResumedExport(t *testing.T, db *sql.DB) {
 
 // Re-runs of the live import: a --start-clean re-run's snapshot start unsets
 // snapshot_imported until the snapshot is loaded again; a resume with nothing
-// to load sends no snapshot entries, so they keep the earlier stamp.
+// to load re-sends only snapshot_imported, which repairs a lost first write.
 func scResumedImport(t *testing.T, db *sql.DB) {
 	s := newScenario(t, db)
 	op := s.plan(cp.STEP_IMPORT_DATA_TO_TARGET)
@@ -831,6 +832,7 @@ func scResumedImport(t *testing.T, db *sql.DB) {
 	second.fail(errors.New("interrupted"))
 
 	third := s.start(op, cp.STEP_IMPORT_DATA_TO_TARGET)
+	third.emit(1, snapshotImported)
 	third.emit(1, changesStarted)
 	third.succeed()
 
@@ -841,9 +843,10 @@ func scResumedImport(t *testing.T, db *sql.DB) {
 		[]scEntry{second.on("data.snapshot_import_started"), second.off("data.snapshot_imported")},
 		[]scEntry{second.on("data.snapshot_imported")},
 		[]scEntry{second.on("data.changes_import_started")},
+		[]scEntry{third.on("data.snapshot_imported")},
 		[]scEntry{third.on("data.changes_import_started")},
 	)
-	assert.Equal(t, currentOf(second.on("data.snapshot_import_started"), second.on("data.snapshot_imported"),
+	assert.Equal(t, currentOf(second.on("data.snapshot_import_started"), third.on("data.snapshot_imported"),
 		third.on("data.changes_import_started")), s.current())
 	assert.Equal(t, []scAttempt{first.failed("target unreachable"), second.failed("interrupted"), third.succeeded()}, s.attempts())
 	// Last-writer stamp: the resume wrote no snapshot progress.
