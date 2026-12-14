@@ -176,7 +176,8 @@ One row per table per stream, upserted in place while a command runs.
   - `target`/`import`: changes the live `import data` to target has applied.
     Written by the target importer only.
   - Written while streaming, at most every 5 s per table and only when a count
-    changed, plus once more when streaming stops.
+    changed, plus once more when streaming stops. A failed write is retried
+    with the table's newest counts.
   - The write sets only these three columns and `updated_at`. A row it creates
     (changes-only, or a snapshot that wrote no row) keeps the defaults for
     `status` and the `snapshot_*` columns.
