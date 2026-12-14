@@ -164,8 +164,9 @@ clean up what a live export leaves on the source:
 {"source_db_type": "postgresql", "replication_slot": "voyager_<uuid>", "publication": "voyager_dbz_publication_<uuid>"}
 ```
 
-- PostgreSQL sources only. Oracle and MySQL live exports create nothing on the
-  source, so no document is written.
+- PostgreSQL sources only. Oracle live exports create the LogMiner flush
+  table (`VOYAGER_LOG_MINING_FLUSH_<uuid>`), which this document does not
+  report; MySQL creates nothing.
 - Written once the slot and publication are created and their names are
   stored in the migration status record, before the snapshot is exported.
   Written again on each resume after the snapshot, with the stored names. A
