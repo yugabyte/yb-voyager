@@ -467,6 +467,8 @@ func startExportDataFromSourceOnNextIteration() {
 
 	packAndSendImportDataToSourcePayload(COMPLETE, nil)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager export data from source: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -749,6 +751,8 @@ func startExportDataFromTargetIfRequired() {
 
 	sendImportDataPayloadToCallhomeAndControlPlane()
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager export data from target: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -1240,10 +1244,15 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 	}
 
 	// Decided before the snapshot import changes the file states it reads.
-	sendSnapshotEvents := importerRole == TARGET_DB_IMPORTER_ROLE &&
-		snapshotImportEventsAreSent(importType, bool(startClean), importFileTasks, NewImportDataState(exportDir).GetFileImportState)
-	if sendSnapshotEvents {
+	snapshotEvents := sendNoSnapshotImportEvents
+	if importerRole == TARGET_DB_IMPORTER_ROLE {
+		snapshotEvents = snapshotImportEventsToSend(importType, bool(startClean), importFileTasks, NewImportDataState(exportDir).GetFileImportState)
+	}
+	switch snapshotEvents {
+	case sendSnapshotImportStartedAndDone:
 		sendSnapshotImportStartedEvent()
+	case sendSnapshotImportDoneOnly:
+		sendSnapshotImportCompletedEvent()
 	}
 	err = updateTargetConfInMigrationStatus()
 	if err != nil {
@@ -1326,7 +1335,7 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 		}
 		utils.PrintAndLogf("snapshot data import complete\n\n")
 		// Live: the snapshot is done here; what follows is the changes phase.
-		if sendSnapshotEvents && changeStreamingIsEnabled(importType) {
+		if snapshotEvents == sendSnapshotImportStartedAndDone && changeStreamingIsEnabled(importType) {
 			sendSnapshotImportCompletedEvent()
 		}
 	}
@@ -2509,32 +2518,41 @@ func sendSnapshotImportCompletedEvent() {
 	controlPlane.SnapshotImportCompleted(&event)
 }
 
-// False for a live import with no snapshot to import this run: changes only, or a
-// resume without --start-clean whose every task is already completed
-// (importSnapshotData classifies the tasks the same way). Offline imports, and
-// a state that can't be read, send them as before.
-func snapshotImportEventsAreSent(importType string, startClean bool, tasks []*ImportFileTask,
-	fileImportState func(filePath string, tableNameTup sqlname.NameTuple) (FileImportState, error)) bool {
+type snapshotImportEvents int
+
+const (
+	sendNoSnapshotImportEvents snapshotImportEvents = iota
+	sendSnapshotImportStartedAndDone
+	sendSnapshotImportDoneOnly
+)
+
+// A live import with no snapshot to import this run sends none (changes only),
+// or, on a resume without --start-clean whose every task is already completed
+// (importSnapshotData classifies the tasks the same way), only the done entry:
+// that repairs a lost first write, and re-sending started would unset it.
+// Offline imports, and a state that can't be read, send both.
+func snapshotImportEventsToSend(importType string, startClean bool, tasks []*ImportFileTask,
+	fileImportState func(filePath string, tableNameTup sqlname.NameTuple) (FileImportState, error)) snapshotImportEvents {
 	if !changeStreamingIsEnabled(importType) {
-		return true
+		return sendSnapshotImportStartedAndDone
 	}
 	if importType == CHANGES_ONLY {
-		return false
+		return sendNoSnapshotImportEvents
 	}
 	if startClean || len(tasks) == 0 {
-		return true
+		return sendSnapshotImportStartedAndDone
 	}
 	for _, task := range tasks {
 		state, err := fileImportState(task.FilePath, task.TableNameTup)
 		if err != nil {
 			log.Warnf("reporting the snapshot import start to the control plane: %v", err)
-			return true
+			return sendSnapshotImportStartedAndDone
 		}
 		if state != FILE_IMPORT_COMPLETED && state != FILE_IMPORT_COMPLETED_WITH_ERRORS {
-			return true
+			return sendSnapshotImportStartedAndDone
 		}
 	}
-	return false
+	return sendSnapshotImportDoneOnly
 }
 
 // Sent each time a live import to target starts streaming, a resume included, so
