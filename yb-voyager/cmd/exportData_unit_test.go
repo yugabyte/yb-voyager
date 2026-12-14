@@ -921,22 +921,24 @@ func TestParseExportDataChecksToSkip(t *testing.T) {
 }
 
 func TestResolveExportDataChecksToSkip(t *testing.T) {
-	t.Run("source exporter records its flag and a resume without the flag still skips", func(t *testing.T) {
+	t.Run("source exporter records its flag and a resume without the flag replaces it", func(t *testing.T) {
 		mdb := initMetaDB(t.TempDir())
 		got, err := resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "deferrable_constraints")
 		require.NoError(t, err)
 		assert.Equal(t, []string{"deferrable_constraints"}, got)
-
-		got, err = resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"deferrable_constraints"}, got)
-
 		sourceSkipped, err := getSourceExporterSkippedChecks(mdb)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"deferrable_constraints"}, sourceSkipped)
 		targetSkipped, err := getTargetExporterSkippedChecks(mdb)
 		require.NoError(t, err)
 		assert.Empty(t, targetSkipped)
+
+		got, err = resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		sourceSkipped, err = getSourceExporterSkippedChecks(mdb)
+		require.NoError(t, err)
+		assert.Empty(t, sourceSkipped)
 	})
 
 	t.Run("source exporter without the flag skips nothing", func(t *testing.T) {
@@ -947,13 +949,9 @@ func TestResolveExportDataChecksToSkip(t *testing.T) {
 	})
 
 	for _, role := range []string{TARGET_DB_EXPORTER_FB_ROLE, TARGET_DB_EXPORTER_FF_ROLE} {
-		t.Run(role+" records under its own role and a resume without the flag still skips", func(t *testing.T) {
+		t.Run(role+" records under its own role", func(t *testing.T) {
 			mdb := initMetaDB(t.TempDir())
 			got, err := resolveExportDataChecksToSkip(mdb, role, "deferrable_constraints")
-			require.NoError(t, err)
-			assert.Equal(t, []string{"deferrable_constraints"}, got)
-
-			got, err = resolveExportDataChecksToSkip(mdb, role, "")
 			require.NoError(t, err)
 			assert.Equal(t, []string{"deferrable_constraints"}, got)
 

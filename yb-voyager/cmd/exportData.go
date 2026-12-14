@@ -1007,8 +1007,8 @@ func parseExportDataChecksToSkip(raw string) ([]string, error) {
 	return names, nil
 }
 
-// resolveExportDataChecksToSkip adds this exporter's --skip-checks to the checks it recorded on
-// earlier runs and returns the combined list, so a resumed export keeps skipping them.
+// resolveExportDataChecksToSkip records this run's --skip-checks under the exporter's role, replacing
+// the previous run's. The source exporter's record is what the auto-started export data from target is passed.
 func resolveExportDataChecksToSkip(mdb *metadb.MetaDB, role string, rawFlag string) ([]string, error) {
 	fromFlag, err := parseExportDataChecksToSkip(rawFlag)
 	if err != nil {
@@ -2262,9 +2262,10 @@ func clearMigrationStateIfRequired() {
 		}
 		err = metaDB.UpdateExportDataSourceDBExporterStatusRecord(func(record *metadb.ExportDataSourceDBExporterStatusRecord) {
 			record.ExcludedColumns = nil
+			record.SkippedChecks = nil
 		})
 		if err != nil {
-			utils.ErrExit("Failed to reset excluded columns of export data from source: %w", err)
+			utils.ErrExit("Failed to reset excluded columns and skipped checks of export data from source: %w", err)
 		}
 		err = metaDB.DeleteJsonObject(metadb.EXPORT_DATA_TARGET_DB_EXPORTER_STATUS_KEY)
 		if err != nil {
