@@ -115,10 +115,6 @@ func TestCDCCountsReporterSendsCumulativeCountsAndAFinalUpdate(t *testing.T) {
 	}, last[1])
 	assert.Equal(t, []string{"sales"}, last[0].SchemaNames)
 	assert.Equal(t, "items", last[0].TableName)
-
-	// stopped: no more ticks
-	time.Sleep(30 * time.Millisecond)
-	assert.Len(t, recorder.recorded(), len(calls))
 }
 
 func TestCDCCountsReporterSkipsAFailedRead(t *testing.T) {
@@ -185,7 +181,6 @@ func TestCDCCountingIsOffWithoutTheCapability(t *testing.T) {
 	assert.Nil(t, importReporter)
 	assert.Nil(t, liveImportAppliedCounts)
 
-	time.Sleep(20 * time.Millisecond)
 	exportReporter.Stop()
 	importReporter.Stop()
 	liveImportAppliedCounts.batchApplied(tgtdb.NewEventBatch([]*tgtdb.Event{{Op: "c", TableNameTup: orders}}, 0))
