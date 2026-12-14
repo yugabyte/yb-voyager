@@ -132,8 +132,10 @@ target is complete when both `cutover.export_processed` and
 `cutover.import_processed` are set.
 
 `archive changes` runs during a live migration. It writes its started entry
-when archiving begins and its done entry once every pending change is archived,
-just before it exits successfully (including after the last iteration).
+when archiving begins and its done entry when it stops successfully: after the
+final cutover (including the last iteration), or when `end migration` stops
+it. By then every processed segment has been archived or deleted, per
+`--policy`.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is
@@ -235,6 +237,7 @@ Command to step:
 | export data (source exporter) | `export-data-from-source` |
 | import data (target importer) | `import-data-to-target` |
 | finalize-schema-post-data-import, `import schema --post-snapshot-import` | `finalize-schema` |
+| archive changes | `archive-changes` |
 | end migration | `end-migration` |
 
 A phase's done entry and its `metadata` document are an ordinary stamped
