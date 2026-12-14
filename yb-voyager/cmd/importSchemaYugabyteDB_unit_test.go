@@ -22,28 +22,36 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 )
 
 func TestShouldSkipDDLReplicaIdentity(t *testing.T) {
 	originalTargetDBType := tconf.TargetDBType
-	t.Cleanup(func() { tconf.TargetDBType = originalTargetDBType })
+	originalPostSnapshotImport := flagPostSnapshotImport
+	t.Cleanup(func() {
+		tconf.TargetDBType = originalTargetDBType
+		flagPostSnapshotImport = originalPostSnapshotImport
+	})
 
 	tests := []struct {
-		name         string
-		targetDBType string
-		stmt         string
-		expectedSkip bool
+		name               string
+		targetDBType       string
+		postSnapshotImport bool
+		stmt               string
+		expectedSkip       bool
 	}{
-		{"yugabytedb skips replica identity full", YUGABYTEDB, `ALTER TABLE ONLY public.orders REPLICA IDENTITY FULL;`, true},
-		{"postgresql skips replica identity full", POSTGRESQL, `ALTER TABLE ONLY public.orders REPLICA IDENTITY FULL;`, true},
-		{"amp keeps replica identity full", YUGABYTEDB_AMP, `ALTER TABLE ONLY public.orders REPLICA IDENTITY FULL;`, false},
-		{"amp keeps replica identity full on case-sensitive names", YUGABYTEDB_AMP, `ALTER TABLE ONLY "Sales"."Order Items" REPLICA IDENTITY FULL;`, false},
-		{"amp keeps replica identity using index", YUGABYTEDB_AMP, `ALTER TABLE ONLY public.orders REPLICA IDENTITY USING INDEX orders_uk;`, false},
-		{"amp still skips session variables", YUGABYTEDB_AMP, `SET client_min_messages = warning;`, true},
+		{"yugabytedb skips replica identity full", YUGABYTEDB, false, `ALTER TABLE ONLY public.orders REPLICA IDENTITY FULL;`, true},
+		{"amp keeps replica identity full", YUGABYTEDB_AMP, false, `ALTER TABLE ONLY public.orders REPLICA IDENTITY FULL;`, false},
+		{"amp keeps replica identity full on case-sensitive names", YUGABYTEDB_AMP, false, `ALTER TABLE ONLY "Sales"."Order Items" REPLICA IDENTITY FULL;`, false},
+		{"amp keeps replica identity using index", YUGABYTEDB_AMP, false, `ALTER TABLE ONLY public.orders REPLICA IDENTITY USING INDEX orders_uk;`, false},
+		{"amp skips replica identity in post-snapshot import", YUGABYTEDB_AMP, true, `ALTER TABLE ONLY public.orders REPLICA IDENTITY FULL;`, true},
+		{"amp still skips session variables", YUGABYTEDB_AMP, false, `SET client_min_messages = warning;`, true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			tconf.TargetDBType = tt.targetDBType
+			flagPostSnapshotImport = utils.BoolStr(tt.postSnapshotImport)
 			skip, err := shouldSkipDDL(tt.stmt, TABLE)
 			require.NoError(t, err)
 			assert.Equal(t, tt.expectedSkip, skip)
