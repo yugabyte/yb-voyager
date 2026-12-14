@@ -20,11 +20,14 @@ package testlivemigration
 import (
 	"context"
 	"database/sql"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/yugabyte/yb-voyager/yb-voyager/cmd"
 	testcontainers "github.com/yugabyte/yb-voyager/yb-voyager/test/containers"
 	testutils "github.com/yugabyte/yb-voyager/yb-voyager/test/utils"
 )
@@ -307,7 +310,8 @@ func TestAmpLiveMigrationWithFallback(t *testing.T) {
 
 // TestAmpLiveMigrationWithFallbackExporterRestart pins that a restarted export data from target
 // reuses the AMP replication slot instead of re-creating it: changes made on AMP while the exporter
-// is down are streamed after the restart, with nothing lost or applied twice.
+// is down are streamed after the restart, with nothing lost or applied twice. A restart with
+// --transaction-ordering is refused, since the PostgreSQL connector has no such setting.
 func TestAmpLiveMigrationWithFallbackExporterRestart(t *testing.T) {
 	t.Parallel()
 	lm := newAmpFallbackTest(t, "amp_fallback_restart")
@@ -337,6 +341,11 @@ func TestAmpLiveMigrationWithFallbackExporterRestart(t *testing.T) {
 	testutils.FatalIfError(t, err, "failed to check the fall-back replication slot on AMP")
 	require.True(t, slotExists, "replication slot %s must survive the exporter stopping", slotName)
 
+	err = lm.StartExportDataFromTarget(false, map[string]string{"--transaction-ordering": "false"})
+	require.Error(t, err)
+	assert.Contains(t, lm.exportFromTargetCmd.Stdout()+lm.exportFromTargetCmd.Stderr(),
+		"--transaction-ordering (transaction-ordering in the config file) is not applicable for --target-db-type yugabytedb-amp")
+
 	err = lm.StartExportDataFromTarget(true, nil)
 	testutils.FatalIfError(t, err, "failed to restart export data from target")
 
@@ -350,8 +359,9 @@ func TestAmpLiveMigrationWithFallbackExporterRestart(t *testing.T) {
 	assert.Equal(t, slotName, restartedSlotName)
 }
 
-// TestAmpLiveMigrationFallbackGuardrails pins the AMP-only cutover restrictions: the YugabyteDB gRPC
-// connector is rejected, and once fall-back is running, iterative cutover is refused while a plain
+// TestAmpLiveMigrationFallbackGuardrails pins the AMP-only restrictions: import data to source-replica
+// (fall-forward) is refused without marking fall-forward enabled, the YugabyteDB gRPC connector is
+// rejected at cutover, and once fall-back is running, iterative cutover is refused while a plain
 // cutover to source still works.
 func TestAmpLiveMigrationFallbackGuardrails(t *testing.T) {
 	t.Parallel()
@@ -373,10 +383,33 @@ func TestAmpLiveMigrationFallbackGuardrails(t *testing.T) {
 	err = lm.WaitForSnapshotComplete(map[string]int64{ampOrdersTable: 10}, 120)
 	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
 
+	// The source database stands in for the replica: the refusal comes before any replica access.
+	sourceConfig := lm.GetSourceContainer().GetConfig()
+	sourceHost, sourcePort, err := lm.GetSourceContainer().GetHostPort()
+	require.NoError(t, err)
+	importToSourceReplica := testutils.NewVoyagerCommandRunner(nil, "import data to source-replica", []string{
+		"--export-dir", lm.exportDir,
+		"--source-replica-db-host", sourceHost,
+		"--source-replica-db-port", strconv.Itoa(sourcePort),
+		"--source-replica-db-user", sourceConfig.User,
+		"--source-replica-db-password", sourceConfig.Password,
+		"--source-replica-db-name", sourceConfig.DBName,
+		"--disable-pb", "true",
+		"--yes",
+	}, nil, false).WithT(t)
+	err = importToSourceReplica.Run()
+	require.Error(t, err)
+	assert.Contains(t, importToSourceReplica.Stdout()+importToSourceReplica.Stderr(),
+		"cannot import data to source-replica. Fall-forward is not supported for --target-db-type yugabytedb-amp.")
+	require.NoError(t, lm.InitMetaDB())
+	msr, err := lm.GetMetaDB().GetMigrationStatusRecord()
+	require.NoError(t, err)
+	assert.False(t, msr.FallForwardEnabled)
+
 	err = lm.InitiateCutoverToTarget(true, map[string]string{"--use-yb-grpc-connector": "true"})
 	require.Error(t, err)
 	assert.Contains(t, lm.GetCutoverToTargetCommandStdout()+lm.GetCutoverToTargetCommandStderr(),
-		"--use-yb-grpc-connector is not applicable for --target-db-type yugabytedb-amp")
+		"--use-yb-grpc-connector (use-yb-grpc-connector in the config file) is not applicable for --target-db-type yugabytedb-amp")
 
 	err = lm.InitiateCutoverToTarget(true, nil)
 	testutils.FatalIfError(t, err, "failed to initiate cutover to target")
@@ -397,4 +430,48 @@ func TestAmpLiveMigrationFallbackGuardrails(t *testing.T) {
 	testutils.FatalIfError(t, err, "failed to initiate cutover to source")
 	err = lm.WaitForCutoverSourceComplete(0, 240)
 	testutils.FatalIfError(t, err, "failed to wait for cutover to source complete")
+}
+
+// TestAmpLiveMigrationFallbackRequiresFullReplicaIdentity pins that the fall-back exporter's
+// guardrails check REPLICA IDENTITY FULL on AMP before streaming: with one AMP table reset to
+// DEFAULT, the exporter that cutover starts fails, and cutover to target never completes, so the
+// application is never moved to a target whose changes could not be streamed back.
+func TestAmpLiveMigrationFallbackRequiresFullReplicaIdentity(t *testing.T) {
+	t.Parallel()
+	lm := newAmpFallbackTest(t, "amp_fallback_replica_identity")
+	defer lm.Cleanup()
+
+	err := lm.SetupContainers(context.Background())
+	testutils.FatalIfError(t, err, "failed to setup containers")
+	err = lm.SetupSchema()
+	testutils.FatalIfError(t, err, "failed to setup schema")
+	err = lm.RunExportSchema(nil)
+	testutils.FatalIfError(t, err, "failed to export schema")
+	err = lm.RunImportSchema(nil)
+	testutils.FatalIfError(t, err, "failed to import schema")
+	err = lm.ExecuteOnTarget(`ALTER TABLE amp_fb.orders REPLICA IDENTITY DEFAULT;`)
+	testutils.FatalIfError(t, err, "failed to reset the replica identity of an AMP table")
+
+	err = lm.StartExportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start export data")
+	err = lm.StartImportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start import data")
+	err = lm.WaitForSnapshotComplete(map[string]int64{ampOrdersTable: 10}, 120)
+	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
+
+	err = lm.InitiateCutoverToTarget(true, nil)
+	testutils.FatalIfError(t, err, "failed to initiate cutover to target")
+
+	// import data execs into export data from target once it has processed the cutover.
+	require.Eventually(t, func() bool { return lm.GetImportRunner().IsStopped() }, 3*time.Minute, 2*time.Second,
+		"export data from target should exit on the replica identity guardrail")
+	output := lm.GetImportCommandStdout() + lm.GetImportCommandStderr()
+	assert.Contains(t, output, "Tables missing replica identity full")
+	assert.Contains(t, output, `[amp_fb."orders"]`)
+
+	require.NoError(t, lm.InitMetaDB())
+	msr, err := lm.GetMetaDB().GetMigrationStatusRecord()
+	require.NoError(t, err)
+	assert.False(t, msr.ExportFromTargetFallBackStarted)
+	assert.Equal(t, cmd.INITIATED, lm.GetCutoverStatusForIteration(0))
 }
