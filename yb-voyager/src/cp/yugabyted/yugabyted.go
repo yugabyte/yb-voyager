@@ -332,8 +332,9 @@ func (cp *YugabyteD) SnapshotImportCompleted(snapshotImportEvent *controlPlane.S
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, "COMPLETED", "")
 }
 
-// yugabyted never received a streaming-start event for a live import; it still
-// gets SnapshotImportStarted/Completed as before.
+// yugabyted never received a streaming-start event for a live import. A live
+// import gets SnapshotImportStarted/Completed around the snapshot load, and a
+// resume after it gets SnapshotImportCompleted alone.
 func (cp *YugabyteD) ChangesImportStarted(changesImportEvent *controlPlane.ChangesImportStartedEvent) {
 }
 

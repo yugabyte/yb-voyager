@@ -26,8 +26,9 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **The row stays open for the whole command.** It is closed once, at command
   end: `succeeded` from `PersistentPostRun`, `failed` with the error from the
   exit handler. Phase done events never close it.
-- **A done event that fails to write fails the step.** The write error is kept,
-  and the end-of-command close records `failed` with it.
+- **A done event that fails to write, or is dropped on a full queue, fails the
+  step.** The error is kept, and the end-of-command close records `failed`
+  with it.
 - **Every row written while claiming is on is stamped** with the step
   execution id. A write with no active step execution is an error, not an
   unstamped row.
@@ -61,9 +62,9 @@ Full design: `design-specs/cp-step-claiming.md`.
   `syscall.Exec`, which runs no exit handler, so the step execution stays
   `running`. The exec'd command claims nothing, so its control plane writes
   are refused.
-- **Step claiming: a done event dropped before the publisher is lost.** A full
-  event channel, a non-string assessment report or a marshal failure drops it
-  before it is sent, so the step closes `succeeded` with no done entry.
+- **Step claiming: a done event dropped before the publisher is lost.** A
+  non-string assessment report or a marshal failure drops it before it is
+  sent, so the step closes `succeeded` with no done entry.
 - **Step claiming: a killed process leaves its row `running`.** Nothing in
   Voyager closes it, so a rerun fails with "already running" until the
   controller closes it. Exit paths that bypass `atexit` (`os.Exit` in a
@@ -100,8 +101,8 @@ Full design: `design-specs/cp-step-claiming.md`.
   the snapshot finished re-sends only `data.snapshot_imported`; a changes-only
   import writes no snapshot entries.
   Both exit paths for an already-processed cutover re-send the done entries
-  (`data.changes_*` and `cutover.*_processed`) first, so the command still
-  exits non-zero. Cutover is complete when both `cutover.*_processed` are set.
+  (`data.changes_*` and `cutover.*_processed`) before exiting; the command
+  still exits non-zero. Cutover is complete when both `cutover.*_processed` are set.
   `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration
   column.
