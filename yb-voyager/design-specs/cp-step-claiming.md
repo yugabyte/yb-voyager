@@ -98,6 +98,7 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 
 - `initiate cutover to target` claims `initiate-cutover` like any other command (section 5).
 - It writes `cutover.initiate_started` when it starts and `cutover.initiated` once the cutover request is recorded (`CutoverToTargetRequested` set in the migration status record).
+- A re-run after the request was recorded skips `cutover.initiate_started`, which would unset `cutover.initiated`, and only re-writes `cutover.initiated`.
 - A refused cutover (a failed pre-check) writes `cutover.initiate_started` without `cutover.initiated`, and the attempt closes failed with the reason.
 - There are no drain steps. `export data` and `import data` keep their own steps through cutover and report it with `cutover.export_processing_started` → `cutover.export_processed` and `cutover.import_processing_started` → `cutover.import_processed` (section 7).
 

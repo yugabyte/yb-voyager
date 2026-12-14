@@ -145,7 +145,7 @@ var cutoverToTargetCmd = &cobra.Command{
 		if err := retrieveMigrationUUID(); err != nil {
 			utils.ErrExit("failed to get migration UUID: %w", err)
 		}
-		sendCutoverInitiateStartedEvent()
+		sendCutoverInitiateStartedEventUnlessRequested(msr)
 		// yb-amp supports plain live migration only. Fall-back / fall-forward
 		// require streaming changes *out of* the target via YugabyteDB CDC, which
 		// a yb-amp compute does not provide. Fail fast with a clear message.
@@ -210,6 +210,14 @@ var cutoverToTargetCmd = &cobra.Command{
 func sendCutoverInitiateStartedEvent() {
 	event := cp.CutoverInitiateStartedEvent{BaseEvent: cp.BaseEvent{EventType: "INITIATE CUTOVER", MigrationUUID: migrationUUID}}
 	controlPlane.CutoverInitiateStarted(&event)
+}
+
+// A re-run after the request was recorded must not unset cutover.initiated;
+// it only re-sends the done entry.
+func sendCutoverInitiateStartedEventUnlessRequested(msr *metadb.MigrationStatusRecord) {
+	if !msr.CutoverToTargetRequested {
+		sendCutoverInitiateStartedEvent()
+	}
 }
 
 func sendCutoverInitiatedEvent() {

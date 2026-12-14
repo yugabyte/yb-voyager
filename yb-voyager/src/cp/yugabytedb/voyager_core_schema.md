@@ -153,8 +153,10 @@ the write survives the cleanup.
 
 `initiate cutover to target` writes `cutover.initiate_started` when it starts
 and `cutover.initiated` once the cutover request is recorded in the migration
-status record, including when an earlier run already recorded it. A refused
-cutover or a declined prompt writes no done entry.
+status record, including when an earlier run already recorded it. Such a
+re-run does not write the started entry, which would unset
+`cutover.initiated`; it only re-writes the done entry. A refused cutover or a
+declined prompt writes no done entry.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is

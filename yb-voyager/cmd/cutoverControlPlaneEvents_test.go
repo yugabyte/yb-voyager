@@ -25,6 +25,7 @@ import (
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/noopcp"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 )
 
 type cutoverEventRecorder struct {
@@ -60,5 +61,25 @@ func TestCutoverControlPlaneEvents(t *testing.T) {
 	for _, event := range recorder.events {
 		assert.Equal(t, "INITIATE CUTOVER", event.EventType)
 		assert.Equal(t, id, event.MigrationUUID)
+	}
+}
+
+func TestCutoverInitiateStartedIsNotSentOnceRequested(t *testing.T) {
+	savedControlPlane, savedMigrationUUID := controlPlane, migrationUUID
+	t.Cleanup(func() { controlPlane, migrationUUID = savedControlPlane, savedMigrationUUID })
+	migrationUUID = uuid.New()
+
+	for _, tc := range []struct {
+		name      string
+		requested bool
+		want      []string
+	}{
+		{"first run", false, []string{"started"}},
+		{"re-run after the request was recorded", true, nil},
+	} {
+		recorder := &cutoverEventRecorder{NoopControlPlane: noopcp.New()}
+		controlPlane = recorder
+		sendCutoverInitiateStartedEventUnlessRequested(&metadb.MigrationStatusRecord{CutoverToTargetRequested: tc.requested})
+		assert.Equal(t, tc.want, recorder.kinds, tc.name)
 	}
 }
