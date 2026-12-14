@@ -107,7 +107,7 @@ entries:
 
 - The snapshot entries bracket the snapshot load, as offline:
   `data.snapshot_import_started` when it starts and `data.snapshot_imported`
-  when it finishes. A run that imports no snapshot data writes neither.
+  when it finishes.
 - `data.changes_import_started` is written when streaming starts.
 - `--export-type changes-only` writes only `data.changes_import_started`.
 - A resumed import (no `--start-clean`) whose snapshot is already loaded
