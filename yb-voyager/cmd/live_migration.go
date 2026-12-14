@@ -160,7 +160,10 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 
 	// After InitLiveMigrationState, which resets the per-table stats on --start-clean.
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
-		cdcCounts := startLiveImportCDCCounts(state, tableNames)
+		cdcCounts, err := startLiveImportCDCCounts(state, tableNames)
+		if err != nil {
+			return fmt.Errorf("read applied CDC counts seed: %w", err)
+		}
 		defer cdcCounts.Stop()
 	}
 

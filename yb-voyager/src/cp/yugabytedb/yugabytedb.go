@@ -19,8 +19,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,9 +48,17 @@ type YugabyteDB struct {
 	connMutex          sync.Mutex
 	connPool           *pgxpool.Pool
 	lastRowCountUpdate map[string]time.Time
-	cdcCountsChan      chan ([]TableCDCCounts)
-	// Guarded by the embedded Mutex. Keyed by cdcCountsKey.
-	lastCDCCounts map[string]sentCDCCounts
+	// CDC counts are coalesced rather than queued: pendingCDCCounts holds each
+	// table's newest unwritten counts, and lastCDCCounts the counts last
+	// written. Both are guarded by the embedded Mutex and keyed by cdcCountsKey.
+	pendingCDCCounts map[string]TableCDCCounts
+	lastCDCCounts    map[string]sentCDCCounts
+	// Capacity 1: a wake-up while one is already queued adds nothing.
+	cdcCountsWake chan struct{}
+	// Serialises the publisher's writes with Finalize's flush.
+	cdcCountsWriteMu sync.Mutex
+	// nil means sendTableCDCCounts; tests replace it.
+	writeCDCCounts func([]TableCDCCounts) error
 
 	// Step claiming (stepClaiming.go). claimingEnv.mode is off by default.
 	// stepExecution is guarded by stepExecutionMu; the step execution's own state by its mu.
@@ -87,8 +97,9 @@ func (cp *YugabyteDB) Init() error {
 	}
 
 	cp.lastRowCountUpdate = make(map[string]time.Time)
-	cp.cdcCountsChan = make(chan []TableCDCCounts, 200)
+	cp.pendingCDCCounts = make(map[string]TableCDCCounts)
 	cp.lastCDCCounts = make(map[string]sentCDCCounts)
+	cp.cdcCountsWake = make(chan struct{}, 1)
 
 	go cp.eventPublisher()
 	go cp.rowCountUpdateEventPublisher()
@@ -99,6 +110,8 @@ func (cp *YugabyteDB) Init() error {
 
 // Wait for events to publish and Close the connection.
 func (cp *YugabyteDB) Finalize() {
+	// Waits for a write in flight, then writes what is still pending, once.
+	cp.writePendingCDCCounts()
 	cp.waitGroup.Wait()
 	cp.connMutex.Lock()
 	defer cp.connMutex.Unlock()
@@ -131,13 +144,53 @@ func (cp *YugabyteDB) rowCountUpdateEventPublisher() {
 
 func (cp *YugabyteDB) cdcCountsPublisher() {
 	defer cp.panicHandler()
-	for {
-		counts := <-cp.cdcCountsChan
-		err := cp.sendTableCDCCounts(counts)
-		if err != nil {
-			log.Errorf("Couldn't send table CDC counts to the control plane. %s", err)
+	for range cp.cdcCountsWake {
+		cp.writePendingCDCCounts()
+	}
+}
+
+// writePendingCDCCounts writes every pending table in one statement. Only a
+// successful write moves the counts into lastCDCCounts. After a failed one,
+// the counts go back to pending unless a newer update replaced them meanwhile,
+// and are retried on the next wake-up or by Finalize.
+func (cp *YugabyteDB) writePendingCDCCounts() {
+	cp.cdcCountsWriteMu.Lock()
+	defer cp.cdcCountsWriteMu.Unlock()
+
+	cp.Mutex.Lock()
+	pending := cp.pendingCDCCounts
+	if len(pending) == 0 {
+		cp.Mutex.Unlock()
+		return
+	}
+	cp.pendingCDCCounts = make(map[string]TableCDCCounts)
+	cp.Mutex.Unlock()
+
+	keys := slices.Sorted(maps.Keys(pending))
+	countsList := make([]TableCDCCounts, 0, len(keys))
+	for _, key := range keys {
+		countsList = append(countsList, pending[key])
+	}
+	write := cp.writeCDCCounts
+	if write == nil {
+		write = cp.sendTableCDCCounts
+	}
+	err := write(countsList)
+
+	cp.Mutex.Lock()
+	defer cp.Mutex.Unlock()
+	if err != nil {
+		log.Errorf("Couldn't send table CDC counts to the control plane. %s", err)
+		for key, counts := range pending {
+			if _, superseded := cp.pendingCDCCounts[key]; !superseded {
+				cp.pendingCDCCounts[key] = counts
+			}
 		}
-		cp.waitGroup.Done()
+		return
+	}
+	now := time.Now()
+	for key, counts := range pending {
+		cp.lastCDCCounts[key] = sentCDCCounts{at: now, inserts: counts.Inserts, updates: counts.Updates, deletes: counts.Deletes}
 	}
 }
 
@@ -399,20 +452,24 @@ func (cp *YugabyteDB) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEvent
 	cp.Mutex.Lock()
 	defer cp.Mutex.Unlock()
 
-	now := time.Now()
-	due := cdcCountsDue(cp.lastCDCCounts, events, now)
-	if len(due) == 0 {
+	for _, counts := range cdcCountsDue(cp.lastCDCCounts, events, time.Now()) {
+		cp.pendingCDCCounts[cdcCountsKey(counts)] = counts
+	}
+	// A table already pending is written anyway, so it takes the newest counts
+	// whatever the throttle says.
+	for _, event := range events {
+		counts := cdcCountsFromEvent(event)
+		key := cdcCountsKey(counts)
+		if _, ok := cp.pendingCDCCounts[key]; ok {
+			cp.pendingCDCCounts[key] = counts
+		}
+	}
+	if len(cp.pendingCDCCounts) == 0 {
 		return
 	}
-	cp.waitGroup.Add(1)
 	select {
-	case cp.cdcCountsChan <- due:
-		for _, counts := range due {
-			cp.lastCDCCounts[cdcCountsKey(counts)] = sentCDCCounts{at: now, inserts: counts.Inserts, updates: counts.Updates, deletes: counts.Deletes}
-		}
+	case cp.cdcCountsWake <- struct{}{}:
 	default:
-		cp.waitGroup.Done()
-		log.Warnf("Could not publish CDC counts %v", due)
 	}
 }
 
@@ -903,6 +960,18 @@ func cdcCountsKey(counts TableCDCCounts) string {
 	return counts.EventType + "\x00" + counts.SchemaName + "\x00" + counts.TableName
 }
 
+func cdcCountsFromEvent(event *controlPlane.UpdateCDCEventCountsEvent) TableCDCCounts {
+	return TableCDCCounts{
+		MigrationUUID: event.MigrationUUID,
+		EventType:     event.EventType,
+		SchemaName:    strings.Join(event.SchemaNames, "|"),
+		TableName:     event.TableName,
+		Inserts:       event.Inserts,
+		Updates:       event.Updates,
+		Deletes:       event.Deletes,
+	}
+}
+
 // cdcCountsDue picks the counts to write now: a final update, a table never
 // written, or a changed count last written at least CDC_COUNTS_MIN_INTERVAL
 // ago. A table listed twice is written once, with its last counts, since one
@@ -911,15 +980,7 @@ func cdcCountsDue(last map[string]sentCDCCounts, events []*controlPlane.UpdateCD
 	var due []TableCDCCounts
 	index := map[string]int{}
 	for _, event := range events {
-		counts := TableCDCCounts{
-			MigrationUUID: event.MigrationUUID,
-			EventType:     event.EventType,
-			SchemaName:    strings.Join(event.SchemaNames, "|"),
-			TableName:     event.TableName,
-			Inserts:       event.Inserts,
-			Updates:       event.Updates,
-			Deletes:       event.Deletes,
-		}
+		counts := cdcCountsFromEvent(event)
 		key := cdcCountsKey(counts)
 		if sent, ok := last[key]; ok && !event.Final {
 			unchanged := sent.inserts == counts.Inserts && sent.updates == counts.Updates && sent.deletes == counts.Deletes

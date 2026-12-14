@@ -460,8 +460,9 @@ func (ybaeon *YBAeon) SnapshotImportCompleted(event *controlPlane.SnapshotImport
 	ybaeon.createAndSendEvent(&event.BaseEvent, "COMPLETED", nil)
 }
 
-// ybaeon never received a streaming-start event for a live import; it still
-// gets SnapshotImportStarted/Completed as before.
+// ybaeon never received a streaming-start event for a live import. A live
+// import gets SnapshotImportStarted/Completed around the snapshot load, and a
+// resume after it gets SnapshotImportCompleted alone.
 func (ybaeon *YBAeon) ChangesImportStarted(event *controlPlane.ChangesImportStartedEvent) {
 }
 

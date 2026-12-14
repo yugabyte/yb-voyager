@@ -108,12 +108,13 @@ entries:
 
 - The snapshot entries bracket the snapshot load, as offline:
   `data.snapshot_import_started` when it starts and `data.snapshot_imported`
-  when it finishes. A run that imports no snapshot data writes neither.
+  when it finishes.
 - `data.changes_import_started` is written when streaming starts.
 - `--export-type changes-only` writes only `data.changes_import_started`.
 - A resumed import (no `--start-clean`) whose snapshot is already loaded
-  writes no snapshot entries. It re-writes `data.changes_import_started`, which
-  is already true.
+  re-writes only `data.snapshot_imported`, so a lost first write is repaired;
+  it never re-writes the started entry, which would unset it. It re-writes
+  `data.changes_import_started`, which is already true.
 - Cutover to target: when the target importer detects it, one statement
   writes `cutover.import_processing_started` and `data.changes_imported`, and
   unsets `cutover.import_processed` if it is currently true.
@@ -133,8 +134,10 @@ target is complete when both `cutover.export_processed` and
 `cutover.import_processed` are set.
 
 `archive changes` runs during a live migration. It writes its started entry
-when archiving begins and its done entry once every pending change is archived,
-just before it exits successfully (including after the last iteration).
+when archiving begins and its done entry when it stops successfully: after the
+final cutover (including the last iteration), or when `end migration` stops
+it. By then every processed segment has been archived or deleted, per
+`--policy`.
 
 `end migration` writes `migration.end_started` once the user confirms, and
 `migration.ended` after the source, target and export-dir cleanup finished, as
@@ -158,7 +161,7 @@ newest row per `(migration_id, kind)`, ordered by `generated_at`, then `id`.
 |---|---|---|
 | `assessment` | assess-migration, on completion | the assessment report |
 | `schema_analysis` | analyze-schema, on completion | the schema analysis report |
-| `cdc_resources` | live source export data, once the replication slot and publication exist | the CDC resources Voyager created on the source |
+| `cdc_resources` | live source export data, when it creates the replication slot and publication, and on each resume | the CDC resources Voyager created on the source |
 
 `payload_version` is the version of the document's format.
 
@@ -169,11 +172,13 @@ clean up what a live export leaves on the source:
 {"source_db_type": "postgresql", "replication_slot": "voyager_<uuid>", "publication": "voyager_dbz_publication_<uuid>"}
 ```
 
-- PostgreSQL sources only. Oracle and MySQL live exports create nothing on the
-  source, so no document is written.
-- Written on every start of the live source `export data`, including a resume,
-  with the names stored in the migration status record. A repeat is a new row
-  with the same names; the newest row is current.
+- PostgreSQL sources only. Oracle live exports create the LogMiner flush
+  table (`VOYAGER_LOG_MINING_FLUSH_<uuid>`), which this document does not
+  report; MySQL creates nothing.
+- Written once the slot and publication are created and their names are
+  stored in the migration status record, before the snapshot is exported.
+  Written again on each resume after the snapshot, with the stored names. A
+  repeat is a new row with the same names; the newest row is current.
 - Not written for the fall-back and fall-forward exporters or an offline
   `export data`.
 - Like the other documents, it carries the held `step_execution_id`, and a
@@ -200,13 +205,13 @@ One row per table per stream, upserted in place while a command runs.
   - `target`/`import`: changes the live `import data` to target has applied.
     Written by the target importer only.
   - Written while streaming, at most every 5 s per table and only when a count
-    changed, plus once more when streaming stops.
+    changed, plus once more when streaming stops. A failed write is retried
+    with the table's newest counts.
   - The write sets only these three columns and `updated_at`. A row it creates
     (changes-only, or a snapshot that wrote no row) keeps the defaults for
     `status` and the `snapshot_*` columns.
-  - `--start-clean` restarts the counts from 0. On export, a table with no
-    change since the restart keeps its old counts (see Known gaps in
-    `AGENTS.md`).
+  - `--start-clean` restarts the counts from 0. On export, every exported
+    table is written, so a table with no change since the restart reads 0.
 
 The live backlog of a table is `source`/`export` minus `target`/`import`, per
 count. The two rows are written independently, so the difference can briefly
@@ -293,6 +298,7 @@ Command to step:
 | export data (source exporter) | `export-data-from-source` |
 | import data (target importer) | `import-data-to-target` |
 | finalize-schema-post-data-import, `import schema --post-snapshot-import` | `finalize-schema` |
+| archive changes | `archive-changes` |
 | end migration | `end-migration` |
 
 A phase's done entry and its `metadata` document are an ordinary stamped

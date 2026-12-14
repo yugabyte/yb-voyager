@@ -404,6 +404,8 @@ func startNextIterationImportDataToTarget() {
 	env := os.Environ()
 	env = slices.Insert(env, 0, "TARGET_DB_PASSWORD="+source.Password)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager import data to target: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -1061,7 +1063,8 @@ func initPGLiveMigrationAndExportSnapshotIfRequired(ctx context.Context, cancel 
 	// 2. export snapshot corresponding to replication slot by passing it to pg_dump
 	// 3. start debezium with configration to read changes from the created replication slot, publication.
 
-	if !dataIsExported() { // if snapshot is not already done...
+	resumedAfterSnapshot := dataIsExported()
+	if !resumedAfterSnapshot { // if snapshot is not already done...
 		err = createReplicationSlotAndExportSnapshotIfRequiredForPG(ctx, cancel, finalTableList, tablesColumnList, leafPartitions)
 		if err != nil {
 			return fmt.Errorf("create replication slot and export snapshot: %w", err)
@@ -1073,7 +1076,10 @@ func initPGLiveMigrationAndExportSnapshotIfRequired(ctx context.Context, cancel 
 		utils.ErrExit("get migration status record: %w", err)
 	}
 
-	reportCDCResources(exporterRole, source.DBType, msr.PGReplicationSlotName, msr.PGPublicationName)
+	// A first run reported them when it created them.
+	if resumedAfterSnapshot {
+		reportCDCResources(exporterRole, source.DBType, msr.PGReplicationSlotName, msr.PGPublicationName)
+	}
 
 	isActive, err := checkIfReplicationSlotIsActive(msr.PGReplicationSlotName)
 	if err != nil {
@@ -1384,6 +1390,7 @@ func createAndStoreReplicationSlotAndPublication(finalTableList []sqlname.NameTu
 	if err != nil {
 		return "", fmt.Errorf("update PGReplicationSlotName: update migration status record: %w", err)
 	}
+	reportCDCResources(exporterRole, source.DBType, res.SlotName, publicationName)
 
 	if fpErr := injectReplicationSlotReadyPrePgDumpFailure(); fpErr != nil {
 		return "", fpErr
@@ -2318,6 +2325,8 @@ func startFallBackSetupIfRequired() {
 	env := os.Environ()
 	env = slices.Insert(env, 0, "SOURCE_DB_PASSWORD="+source.Password)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager import data to source: %w\n Please re-run with command :\n%s", err, cmdStr)
@@ -3257,9 +3266,8 @@ func copyExcludedColumnsToNextIteration(currentMetaDB *metadb.MetaDB, nextIterat
 }
 
 // Tells the control plane which replication slot and publication a live
-// source export created on the source, so they can be shown and cleaned up.
-// Only the source exporter of a PostgreSQL migration creates them under these
-// names. Sent on a resume too, with the names the first run stored.
+// source export created, so they can be shown and cleaned up. Also sent on a
+// resume, with the names the first run stored in the MSR.
 func reportCDCResources(role, dbType, slot, publication string) {
 	if role != SOURCE_DB_EXPORTER_ROLE || dbType != POSTGRESQL {
 		return
