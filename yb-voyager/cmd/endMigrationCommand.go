@@ -723,7 +723,7 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 			utils.ErrExit("connecting to YB as source db for deleting replication slot and publication: %w", err)
 		}
 		defer sourceYB.DB().Disconnect()
-		err = deleteYBReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, sourceYB)
+		err = deleteTargetReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, sourceYB)
 		if err != nil {
 			utils.ErrExit("deleting yb replication slot and publication: %w", err)
 		}
@@ -736,29 +736,13 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 	deleteCDCStreamIDForEndMigration(tconf)
 }
 
-func deleteYBReplicationSlotAndPublication(replicationSlotName string, publicationName string, source srcdb.Source) (err error) {
-	ybDB, ok := source.DB().(*srcdb.YugabyteDB)
+func deleteTargetReplicationSlotAndPublication(replicationSlotName string, publicationName string, source srcdb.Source) error {
+	slotManager, ok := source.DB().(srcdb.TargetReplicationSlotManager)
 	if !ok {
-		return goerrors.Errorf("unable to cast source db to yugabytedb")
+		return goerrors.Errorf("%s does not support dropping the target replication slot and publication", source.DBType)
 	}
-
-	if replicationSlotName != "" && source.DBType == YUGABYTEDB {
-		log.Info("deleting yb replication slot: ", replicationSlotName)
-		err = ybDB.DropLogicalReplicationSlot(nil, replicationSlotName)
-		if err != nil {
-			return fmt.Errorf("dropping YB replication slot name: %w", err)
-		}
-	}
-
-	if publicationName != "" && source.DBType == YUGABYTEDB {
-		log.Info("deleting yb publication: ", publicationName)
-		err = ybDB.DropPublication(publicationName)
-		if err != nil {
-			return fmt.Errorf("dropping YB publication name: %w", err)
-		}
-	}
-
-	return nil
+	log.Infof("deleting target replication slot %q and publication %q", replicationSlotName, publicationName)
+	return slotManager.DropReplicationSlotAndPublication(replicationSlotName, publicationName)
 }
 
 func deleteCDCStreamIDForEndMigration(tconf *tgtdb.TargetConf) {

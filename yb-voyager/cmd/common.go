@@ -1076,19 +1076,18 @@ func renameTableIfRequired(table string) (string, bool) {
 	sourceDBTypeInMigration := msr.SourceDBConf.DBType
 	schema := msr.SourceDBConf.Schemas
 	sqlname.SourceDBType = source.DBType
-	if source.DBType != POSTGRESQL && source.DBType != YUGABYTEDB {
+	if !isPostgresFamilyDBType(source.DBType) {
 		return table, false
-	}
-	if source.DBType == POSTGRESQL && msr.SourceRenameTablesMap == nil ||
-		source.DBType == YUGABYTEDB && msr.TargetRenameTablesMap == nil {
-		return table, false
-	}
-	if sourceDBTypeInMigration != POSTGRESQL && source.DBType == YUGABYTEDB {
-		schema = source.Schemas
 	}
 	renameTablesMap := msr.SourceRenameTablesMap
-	if source.DBType == YUGABYTEDB {
+	if isTargetDBExporter(exporterRole) {
 		renameTablesMap = msr.TargetRenameTablesMap
+		if sourceDBTypeInMigration != POSTGRESQL {
+			schema = source.Schemas
+		}
+	}
+	if renameTablesMap == nil {
+		return table, false
 	}
 	defaultSchema, noDefaultSchema := GetDefaultPGSchema(schema)
 	if noDefaultSchema && len(strings.Split(table, ".")) <= 1 {

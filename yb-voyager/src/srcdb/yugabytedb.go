@@ -976,6 +976,48 @@ func (yb *YugabyteDB) DropLogicalReplicationSlot(conn *pgconn.PgConn, replicatio
 	return nil
 }
 
+func (yb *YugabyteDB) CreateOrGetPublicationAndReplicationSlot(publicationName string, replicationSlotName string, tableList []sqlname.NameTuple) error {
+	replicationConn, err := yb.GetReplicationConnection()
+	if err != nil {
+		return fmt.Errorf("create replication connection: %w", err)
+	}
+	defer func() {
+		err := replicationConn.Close(context.Background())
+		if err != nil {
+			log.Errorf("close replication connection: %v", err)
+		}
+	}()
+
+	tableListQuoted := lo.Map(tableList, func(table sqlname.NameTuple, _ int) string {
+		return table.ForUserQuery()
+	})
+	err = yb.CreatePublication(replicationConn, publicationName, tableListQuoted)
+	if err != nil {
+		return fmt.Errorf("create publication: %w", err)
+	}
+	_, err = yb.CreateOrGetLogicalReplicationSlot(replicationConn, replicationSlotName)
+	if err != nil {
+		return fmt.Errorf("create replication slot: %w", err)
+	}
+	return nil
+}
+
+func (yb *YugabyteDB) DropReplicationSlotAndPublication(replicationSlotName string, publicationName string) error {
+	if replicationSlotName != "" {
+		err := yb.DropLogicalReplicationSlot(nil, replicationSlotName)
+		if err != nil {
+			return fmt.Errorf("dropping replication slot %s: %w", replicationSlotName, err)
+		}
+	}
+	if publicationName != "" {
+		err := yb.DropPublication(publicationName)
+		if err != nil {
+			return fmt.Errorf("dropping publication %s: %w", publicationName, err)
+		}
+	}
+	return nil
+}
+
 func (yb *YugabyteDB) CreatePublication(conn *pgconn.PgConn, publicationName string, tablelistQualifiedQuoted []string) error {
 	exists, err := yb.CheckIfPublicationSlotExists(publicationName)
 	if err != nil {

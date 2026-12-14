@@ -26,6 +26,14 @@ import (
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
 )
 
+// TargetReplicationSlotManager is implemented by the drivers `export data from target` streams from
+// over logical replication. Creation keeps an existing slot so that a restarted exporter resumes from
+// it; on drop, an empty name skips that object.
+type TargetReplicationSlotManager interface {
+	CreateOrGetPublicationAndReplicationSlot(publicationName string, replicationSlotName string, tableList []sqlname.NameTuple) error
+	DropReplicationSlotAndPublication(replicationSlotName string, publicationName string) error
+}
+
 type SourceDB interface {
 	Connect() error
 	Disconnect()
