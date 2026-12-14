@@ -77,6 +77,10 @@ Each command sets one entry when its phase starts and one when it completes:
 | cutover to target, export data (source exporter) | `cutover.export_processing_started` | `cutover.export_processed` |
 | cutover to target, import data (target importer) | `cutover.import_processing_started` | `cutover.import_processed` |
 
+Export and import process cutover independently, so either side's
+`cutover.*_processed` can be written first. Cutover is complete when both are
+true.
+
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
 
