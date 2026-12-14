@@ -107,12 +107,13 @@ entries:
 
 - The snapshot entries bracket the snapshot load, as offline:
   `data.snapshot_import_started` when it starts and `data.snapshot_imported`
-  when it finishes. A run that imports no snapshot data writes neither.
+  when it finishes.
 - `data.changes_import_started` is written when streaming starts.
 - `--export-type changes-only` writes only `data.changes_import_started`.
 - A resumed import (no `--start-clean`) whose snapshot is already loaded
-  writes no snapshot entries. It re-writes `data.changes_import_started`, which
-  is already true.
+  re-writes only `data.snapshot_imported`, so a lost first write is repaired;
+  it never re-writes the started entry, which would unset it. It re-writes
+  `data.changes_import_started`, which is already true.
 - Cutover to target: when the target importer detects it, one statement
   writes `cutover.import_processing_started` and `data.changes_imported`, and
   unsets `cutover.import_processed` if it is currently true.
@@ -132,8 +133,10 @@ target is complete when both `cutover.export_processed` and
 `cutover.import_processed` are set.
 
 `archive changes` runs during a live migration. It writes its started entry
-when archiving begins and its done entry once every pending change is archived,
-just before it exits successfully (including after the last iteration).
+when archiving begins and its done entry when it stops successfully: after the
+final cutover (including the last iteration), or when `end migration` stops
+it. By then every processed segment has been archived or deleted, per
+`--policy`.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is
@@ -192,13 +195,13 @@ One row per table per stream, upserted in place while a command runs.
   - `target`/`import`: changes the live `import data` to target has applied.
     Written by the target importer only.
   - Written while streaming, at most every 5 s per table and only when a count
-    changed, plus once more when streaming stops.
+    changed, plus once more when streaming stops. A failed write is retried
+    with the table's newest counts.
   - The write sets only these three columns and `updated_at`. A row it creates
     (changes-only, or a snapshot that wrote no row) keeps the defaults for
     `status` and the `snapshot_*` columns.
-  - `--start-clean` restarts the counts from 0. On export, a table with no
-    change since the restart keeps its old counts (see Known gaps in
-    `AGENTS.md`).
+  - `--start-clean` restarts the counts from 0. On export, every exported
+    table is written, so a table with no change since the restart reads 0.
 
 The live backlog of a table is `source`/`export` minus `target`/`import`, per
 count. The two rows are written independently, so the difference can briefly
@@ -272,6 +275,7 @@ Command to step:
 | export data (source exporter) | `export-data-from-source` |
 | import data (target importer) | `import-data-to-target` |
 | finalize-schema-post-data-import, `import schema --post-snapshot-import` | `finalize-schema` |
+| archive changes | `archive-changes` |
 | end migration | `end-migration` |
 
 A phase's done entry and its `metadata` document are an ordinary stamped

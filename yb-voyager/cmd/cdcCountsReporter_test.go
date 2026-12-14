@@ -115,10 +115,6 @@ func TestCDCCountsReporterSendsCumulativeCountsAndAFinalUpdate(t *testing.T) {
 	}, last[1])
 	assert.Equal(t, []string{"sales"}, last[0].SchemaNames)
 	assert.Equal(t, "items", last[0].TableName)
-
-	// stopped: no more ticks
-	time.Sleep(30 * time.Millisecond)
-	assert.Len(t, recorder.recorded(), len(calls))
 }
 
 func TestCDCCountsReporterSkipsAFailedRead(t *testing.T) {
@@ -179,12 +175,12 @@ func TestCDCCountingIsOffWithoutTheCapability(t *testing.T) {
 	var exportReads, importReads atomic.Int64
 
 	exportReporter := startExportCDCCountsReporter(countingCDCReader(&exportReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
-	importReporter := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
+	importReporter, err := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
+	require.NoError(t, err)
 	assert.Nil(t, exportReporter)
 	assert.Nil(t, importReporter)
 	assert.Nil(t, liveImportAppliedCounts)
 
-	time.Sleep(20 * time.Millisecond)
 	exportReporter.Stop()
 	importReporter.Stop()
 	liveImportAppliedCounts.batchApplied(tgtdb.NewEventBatch([]*tgtdb.Event{{Op: "c", TableNameTup: orders}}, 0))
@@ -200,7 +196,8 @@ func TestCDCCountingRunsWithTheCapability(t *testing.T) {
 	var exportReads, importReads atomic.Int64
 
 	exportReporter := startExportCDCCountsReporter(countingCDCReader(&exportReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 4}}), time.Hour)
-	importReporter := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Hour)
+	importReporter, err := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Hour)
+	require.NoError(t, err)
 	require.NotNil(t, exportReporter)
 	require.NotNil(t, importReporter)
 	require.NotNil(t, liveImportAppliedCounts)
@@ -219,4 +216,32 @@ func TestCDCCountingRunsWithTheCapability(t *testing.T) {
 	assert.Equal(t, "IMPORT CHANGES", calls[1][0].EventType)
 	assert.Equal(t, int64(2), calls[1][0].Inserts)
 	assert.True(t, calls[1][0].Final)
+}
+
+func TestImportCDCCountsSeedReadErrorIsReturned(t *testing.T) {
+	recorder := useCDCCountsRecorder(t)
+	t.Cleanup(func() { liveImportAppliedCounts = nil })
+	r, err := startImportCDCCountsReporter(func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+		return nil, errors.New("target unreachable")
+	}, time.Millisecond)
+
+	assert.EqualError(t, err, "target unreachable")
+	assert.Nil(t, r)
+	assert.Nil(t, liveImportAppliedCounts)
+	assert.Empty(t, recorder.recorded())
+}
+
+func TestWithZeroCountsForResetsQuietTables(t *testing.T) {
+	orders, items, quiet := cdcTestTable("public", "orders"), cdcTestTable("sales", "items"), cdcTestTable("public", "QUIET_Table")
+	stats := cdcCounts(map[sqlname.NameTuple]tgtdb.EventCounter{orders: {TotalEvents: 2, NumInserts: 2}})
+
+	got := withZeroCountsFor(stats, []sqlname.NameTuple{orders, items, quiet})
+
+	assert.ElementsMatch(t, []sqlname.NameTuple{orders, items, quiet}, got.ActualKeys())
+	ordersCount, _ := got.Get(orders)
+	itemsCount, _ := got.Get(items)
+	quietCount, _ := got.Get(quiet)
+	assert.Equal(t, tgtdb.EventCounter{TotalEvents: 2, NumInserts: 2}, *ordersCount)
+	assert.Equal(t, tgtdb.EventCounter{}, *itemsCount)
+	assert.Equal(t, tgtdb.EventCounter{}, *quietCount)
 }

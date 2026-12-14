@@ -125,7 +125,7 @@ func TestChangesImportStartedEvent(t *testing.T) {
 	assert.Equal(t, migrationUUID, recorder.events[0].MigrationUUID)
 }
 
-func TestSnapshotImportEventsAreSent(t *testing.T) {
+func TestSnapshotImportEventsToSend(t *testing.T) {
 	tasks := []*ImportFileTask{{FilePath: "a"}, {FilePath: "b"}}
 	states := func(byFile map[string]FileImportState) func(string, sqlname.NameTuple) (FileImportState, error) {
 		return func(filePath string, _ sqlname.NameTuple) (FileImportState, error) {
@@ -143,19 +143,19 @@ func TestSnapshotImportEventsAreSent(t *testing.T) {
 		startClean       bool
 		tasks            []*ImportFileTask
 		fileImportState  func(string, sqlname.NameTuple) (FileImportState, error)
-		want             bool
+		want             snapshotImportEvents
 	}{
-		{"live first run", SNAPSHOT_AND_CHANGES, false, tasks, noneStarted, true},
-		{"live resumed mid-snapshot", SNAPSHOT_AND_CHANGES, false, tasks, oneInProgress, true},
-		{"live resumed after the snapshot", SNAPSHOT_AND_CHANGES, false, tasks, allDone, false},
-		{"live start-clean after the snapshot", SNAPSHOT_AND_CHANGES, true, tasks, allDone, true},
-		{"live state unreadable", SNAPSHOT_AND_CHANGES, false, tasks, unreadable, true},
-		{"live no tables", SNAPSHOT_AND_CHANGES, false, nil, allDone, true},
-		{"live changes only", CHANGES_ONLY, false, nil, noneStarted, false},
-		{"offline first run", SNAPSHOT_ONLY, false, tasks, noneStarted, true},
-		{"offline resumed after the snapshot", SNAPSHOT_ONLY, false, tasks, allDone, true},
+		{"live first run", SNAPSHOT_AND_CHANGES, false, tasks, noneStarted, sendSnapshotImportStartedAndDone},
+		{"live resumed mid-snapshot", SNAPSHOT_AND_CHANGES, false, tasks, oneInProgress, sendSnapshotImportStartedAndDone},
+		{"live resumed after the snapshot", SNAPSHOT_AND_CHANGES, false, tasks, allDone, sendSnapshotImportDoneOnly},
+		{"live start-clean after the snapshot", SNAPSHOT_AND_CHANGES, true, tasks, allDone, sendSnapshotImportStartedAndDone},
+		{"live state unreadable", SNAPSHOT_AND_CHANGES, false, tasks, unreadable, sendSnapshotImportStartedAndDone},
+		{"live no tables", SNAPSHOT_AND_CHANGES, false, nil, allDone, sendSnapshotImportStartedAndDone},
+		{"live changes only", CHANGES_ONLY, false, nil, noneStarted, sendNoSnapshotImportEvents},
+		{"offline first run", SNAPSHOT_ONLY, false, tasks, noneStarted, sendSnapshotImportStartedAndDone},
+		{"offline resumed after the snapshot", SNAPSHOT_ONLY, false, tasks, allDone, sendSnapshotImportStartedAndDone},
 	} {
-		got := snapshotImportEventsAreSent(tc.importType, tc.startClean, tc.tasks, tc.fileImportState)
+		got := snapshotImportEventsToSend(tc.importType, tc.startClean, tc.tasks, tc.fileImportState)
 		assert.Equal(t, tc.want, got, tc.name)
 	}
 }
