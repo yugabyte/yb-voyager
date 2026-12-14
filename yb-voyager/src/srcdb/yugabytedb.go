@@ -61,6 +61,8 @@ type YugabyteDB struct {
 	db *sql.DB
 }
 
+var _ LogicalReplicationSlotManager = (*YugabyteDB)(nil)
+
 func newYugabyteDB(s *Source) *YugabyteDB {
 	return &YugabyteDB{source: s}
 }
