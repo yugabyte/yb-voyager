@@ -153,7 +153,7 @@ newest row per `(migration_id, kind)`, ordered by `generated_at`, then `id`.
 |---|---|---|
 | `assessment` | assess-migration, on completion | the assessment report |
 | `schema_analysis` | analyze-schema, on completion | the schema analysis report |
-| `cdc_resources` | live source export data, once the replication slot and publication exist | the CDC resources Voyager created on the source |
+| `cdc_resources` | live source export data, when it creates the replication slot and publication, and on each resume | the CDC resources Voyager created on the source |
 
 `payload_version` is the version of the document's format.
 
@@ -166,9 +166,10 @@ clean up what a live export leaves on the source:
 
 - PostgreSQL sources only. Oracle and MySQL live exports create nothing on the
   source, so no document is written.
-- Written on every start of the live source `export data`, including a resume,
-  with the names stored in the migration status record. A repeat is a new row
-  with the same names; the newest row is current.
+- Written once the slot and publication are created and their names are
+  stored in the migration status record, before the snapshot is exported.
+  Written again on each resume after the snapshot, with the stored names. A
+  repeat is a new row with the same names; the newest row is current.
 - Not written for the fall-back and fall-forward exporters or an offline
   `export data`.
 - Like the other documents, it carries the held `step_execution_id`, and a
