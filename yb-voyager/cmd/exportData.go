@@ -404,6 +404,8 @@ func startNextIterationImportDataToTarget() {
 	env := os.Environ()
 	env = slices.Insert(env, 0, "TARGET_DB_PASSWORD="+source.Password)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager import data to target: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -2316,6 +2318,8 @@ func startFallBackSetupIfRequired() {
 	env := os.Environ()
 	env = slices.Insert(env, 0, "SOURCE_DB_PASSWORD="+source.Password)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager import data to source: %w\n Please re-run with command :\n%s", err, cmdStr)

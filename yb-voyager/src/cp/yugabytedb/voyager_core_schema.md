@@ -111,8 +111,9 @@ entries:
 - `data.changes_import_started` is written when streaming starts.
 - `--export-type changes-only` writes only `data.changes_import_started`.
 - A resumed import (no `--start-clean`) whose snapshot is already loaded
-  writes no snapshot entries. It re-writes `data.changes_import_started`, which
-  is already true.
+  re-writes only `data.snapshot_imported`, so a lost first write is repaired;
+  it never re-writes the started entry, which would unset it. It re-writes
+  `data.changes_import_started`, which is already true.
 - Cutover to target: when the target importer detects it, one statement
   writes `cutover.import_processing_started` and `data.changes_imported`, and
   unsets `cutover.import_processed` if it is currently true.
@@ -132,8 +133,10 @@ target is complete when both `cutover.export_processed` and
 `cutover.import_processed` are set.
 
 `archive changes` runs during a live migration. It writes its started entry
-when archiving begins and its done entry once every pending change is archived,
-just before it exits successfully (including after the last iteration).
+when archiving begins and its done entry when it stops successfully: after the
+final cutover (including the last iteration), or when `end migration` stops
+it. By then every processed segment has been archived or deleted, per
+`--policy`.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is
@@ -253,6 +256,7 @@ Command to step:
 | export data (source exporter) | `export-data-from-source` |
 | import data (target importer) | `import-data-to-target` |
 | finalize-schema-post-data-import, `import schema --post-snapshot-import` | `finalize-schema` |
+| archive changes | `archive-changes` |
 | end migration | `end-migration` |
 
 A phase's done entry and its `metadata` document are an ordinary stamped
