@@ -487,7 +487,7 @@ func shouldWarnServerSeriesNewerThanConnector(connectorYBVersion, serverYBVersio
 // export-data-from-target (fall-back/fall-forward) flow; a no-op for the gRPC connector or
 // when versions cannot be determined.
 func warnIfYBServerNewerThanLogicalConnector(msr *metadb.MigrationStatusRecord) {
-	if msr == nil || msr.UseYBgRPCConnector {
+	if msr == nil || msr.UseYBgRPCConnector || source.DBType != YUGABYTEDB {
 		return
 	}
 	if !isTargetDBExporter(exporterRole) || !changeStreamingIsEnabled(exportType) {
@@ -569,7 +569,7 @@ func printLiveMigrationLimitations() {
 			}
 			if msr.UseYBgRPCConnector {
 				utils.PrintAndLogfWarning("Note: Live migration with %s using YugabyteDB gRPC connector is a TECH PREVIEW feature.", workflow)
-			} else {
+			} else if source.DBType == YUGABYTEDB {
 				cdcSavepointFixed, fixVersion := isCDCSavepointFixedInTargetDBVersion(msr.TargetDBConf.DBVersion)
 
 				var limitations []string
@@ -2211,7 +2211,7 @@ func getDefaultSourceSchemaName() (string, bool) {
 	switch source.DBType {
 	case MYSQL:
 		return source.DBName, false
-	case POSTGRESQL, YUGABYTEDB:
+	case POSTGRESQL, YUGABYTEDB, YUGABYTEDB_AMP:
 		return GetDefaultPGSchema(source.Schemas)
 	case ORACLE:
 		return source.Schemas[0].Unquoted, false
@@ -2787,7 +2787,7 @@ func validateExcludeColumnListFlag() error {
 // isPostgresFamilyDBType reports whether dbType has PostgreSQL catalogs, where leaf partitions are tables
 // of their own and change events name the leaf. It is about the database being queried, not the exporter's role.
 func isPostgresFamilyDBType(dbType string) bool {
-	return dbType == POSTGRESQL || dbType == YUGABYTEDB
+	return dbType == POSTGRESQL || dbType == YUGABYTEDB || dbType == YUGABYTEDB_AMP
 }
 
 // migrationSourceIsPostgreSQL reports whether the migration's source database is PostgreSQL. The target

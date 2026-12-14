@@ -331,6 +331,10 @@ func validateSourceDBType() {
 	}
 
 	source.DBType = strings.ToLower(source.DBType)
+	// export data from target takes source.DBType from the target DB type that import data validated.
+	if isTargetDBExporter(exporterRole) {
+		return
+	}
 	if !slices.Contains(supportedSourceDBTypes, source.DBType) {
 		utils.ErrExit("Error Invalid source-db-type: %q. Supported source db types are: (postgresql, oracle, mysql)", source.DBType)
 	}

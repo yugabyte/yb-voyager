@@ -348,7 +348,7 @@ func (c *Config) String() string {
 
 	var conf string
 	switch c.SourceDBType {
-	case "postgresql":
+	case "postgresql", "yugabytedb-amp":
 		conf = fmt.Sprintf(postgresConfigTemplate,
 			quarkusLogPort,
 			c.LogLevel,

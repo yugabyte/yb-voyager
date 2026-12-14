@@ -68,6 +68,9 @@ var exportDataFromTargetCmd = &cobra.Command{
 		if err != nil {
 			utils.ErrExit("failed to setup source conf from target conf in MSR: %w", err)
 		}
+		if source.DBType == YUGABYTEDB_AMP && cmd.Flags().Changed("transaction-ordering") {
+			utils.ErrExit("--transaction-ordering is not applicable for --target-db-type %s: changes are streamed in commit order with the PostgreSQL connector", YUGABYTEDB_AMP)
+		}
 
 		exportDataCmd.PreRun(cmd, args)
 		exportDataCmd.Run(cmd, args)
@@ -96,7 +99,7 @@ Therefore, we allow users to override the ssl root cert in export-data-from-targ
 For logical-replication connecter, all SSL modes are supported.
 */
 func verifySSLFlags(cmd *cobra.Command, msr *metadb.MigrationStatusRecord) error {
-	allowedSSLModes := ValidSSLModesForSourceDB[YUGABYTEDB]
+	allowedSSLModes := ValidSSLModesForSourceDB[msr.TargetDBConf.TargetDBType]
 	// the debezium GRPC connector has some limitations because of which prefer and allow are not supported.
 	allowedSSLModesGRPCConnector := []string{constants.DISABLE, constants.REQUIRE, constants.VERIFY_CA, constants.VERIFY_FULL}
 

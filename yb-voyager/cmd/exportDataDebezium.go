@@ -337,7 +337,7 @@ func getColumnToSequenceMapping(colToSeqMap map[string]string) (string, error) {
 // copy that only Debezium needs: source.SSLKey stays the user's key, which pg_dump and pgx read later.
 func prepareSSLParamsForDebezium(exportDir string) (string, error) {
 	switch source.DBType {
-	case "postgresql", "yugabytedb": //TODO test for yugabytedb
+	case POSTGRESQL, YUGABYTEDB, YUGABYTEDB_AMP:
 		if source.SSLKey != "" {
 			targetSslKeyPath := filepath.Join(exportDir, "metainfo", "ssl", ".key.der")
 			err := dbzm.WritePKCS8PrivateKeyPEMasDER(source.SSLKey, targetSslKeyPath)

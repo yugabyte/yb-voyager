@@ -1333,29 +1333,32 @@ func getTablesInvolvedInInheritanceForPGAndYB(db *sql.DB, tableList []sqlname.Na
 // =============================== Guardrails ===============================
 
 func (pg *PostgreSQL) CheckSourceDBVersion(exportType string) error {
-	pgVersion := pg.GetVersion()
+	return checkPGVersionInSupportedRange(pg.GetVersion(), exportType, MAX_SUPPORTED_PG_VERSION)
+}
+
+// Version can be like: 17.2 (Ubuntu 17.2-1.pgdg20.04+1), 17.2, 17alpha1 etc.
+var pgMajorVersionRegex = regexp.MustCompile(`^(\d+)`)
+
+func checkPGVersionInSupportedRange(pgVersion string, exportType string, maxSupportedVersion string) error {
 	if pgVersion == "" {
 		return goerrors.Errorf("failed to get source database version")
 	}
 
-	// Extract the major version from the full version string
-	// Version can be like: 17.2 (Ubuntu 17.2-1.pgdg20.04+1), 17.2, 17alpha1 etc.
-	re := regexp.MustCompile(`^(\d+)`)
-	match := re.FindStringSubmatch(pgVersion)
+	match := pgMajorVersionRegex.FindStringSubmatch(pgVersion)
 	if len(match) < 2 {
 		return goerrors.Errorf("failed to extract major version from source database version: %s", pgVersion)
 	}
 	majorVersion := match[1]
 
-	supportedVersionRange := fmt.Sprintf("%s to %s", MIN_SUPPORTED_PG_VERSION_OFFLINE, MAX_SUPPORTED_PG_VERSION)
+	supportedVersionRange := fmt.Sprintf("%s to %s", MIN_SUPPORTED_PG_VERSION_OFFLINE, maxSupportedVersion)
 
-	if version.CompareSimple(majorVersion, MAX_SUPPORTED_PG_VERSION) > 0 || version.CompareSimple(majorVersion, MIN_SUPPORTED_PG_VERSION_OFFLINE) < 0 {
+	if version.CompareSimple(majorVersion, maxSupportedVersion) > 0 || version.CompareSimple(majorVersion, MIN_SUPPORTED_PG_VERSION_OFFLINE) < 0 {
 		return goerrors.Errorf("current source db version: %s. Supported versions: %s", pgVersion, supportedVersionRange)
 	}
 	// for live migration
 	if exportType == utils.CHANGES_ONLY || exportType == utils.SNAPSHOT_AND_CHANGES {
 		if version.CompareSimple(majorVersion, MIN_SUPPORTED_PG_VERSION_LIVE) < 0 {
-			supportedVersionRange = fmt.Sprintf("%s to %s", MIN_SUPPORTED_PG_VERSION_LIVE, MAX_SUPPORTED_PG_VERSION)
+			supportedVersionRange = fmt.Sprintf("%s to %s", MIN_SUPPORTED_PG_VERSION_LIVE, maxSupportedVersion)
 			utils.PrintAndLog(color.RedString("Warning: Live Migration: Current source db version: %s. Supported versions: %s", pgVersion, supportedVersionRange))
 		}
 	}

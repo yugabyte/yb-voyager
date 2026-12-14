@@ -148,6 +148,22 @@ func GetLogicalConnectorYBVersion() (string, error) {
 	}
 }
 
+func connectorDirName(exporterRole string, sourceDBType string, useYBgRPCConnector bool) string {
+	if !isTargetDBExporter(exporterRole) || sourceDBType != "yugabytedb" {
+		// YugabyteDB AMP, as the target of a fall-back, is streamed with the PostgreSQL connector.
+		return "pg-connector"
+	}
+	if useYBgRPCConnector {
+		// In case of gRPC connector the DEBEZIUM_DIST_DIR is set to debezium-server-1.9.5 and the connector is in debezium-server-1.9.5/yb-grpc-connector
+		//This is done to load this jar at the end in the classpath to avoid classpath issues with the jar
+		// Faced an issue with error `java.sql.SQLException: No suitable driver found for jdbc:sqlite`
+		// the grpc connector has a service java.sql.Driver which has com.yugabyte.Driver implementation but the class wasn't found in the built jar
+		// because of which it errors out and doesn't load rest of the dependencies and sqlite driver is not loaded and hence it errored out
+		return "yb-grpc-connector"
+	}
+	return "yb-connector"
+}
+
 func NewDebezium(config *Config) *Debezium {
 	return &Debezium{Config: config}
 }
@@ -170,23 +186,7 @@ func (d *Debezium) Start() error {
 		return goerrors.Errorf("Error creating schemas directory: %w", err)
 	}
 
-	var YB_OR_PG_CONNECTOR_PATH string
-	if isTargetDBExporter(d.ExporterRole) {
-		if !d.Config.UseYBgRPCConnector {
-			// In case of logical replication connector we need the path /opt/yb-voyager/debezium-server/yb-connector
-			YB_OR_PG_CONNECTOR_PATH = filepath.Join(DEBEZIUM_DIST_DIR, "yb-connector")
-		} else {
-			// In case of gRPC connector the DEBEZIUM_DIST_DIR is set to debezium-server-1.9.5 and the connector is in debezium-server-1.9.5/yb-grpc-connector
-			//This is done to load this jar at the end in the classpath to avoid classpath issues with the jar
-			// Faced an issue with error `java.sql.SQLException: No suitable driver found for jdbc:sqlite`
-			// the grpc connector has a service java.sql.Driver which has com.yugabyte.Driver implementation but the class wasn't found in the built jar
-			// because of which it errors out and doesn't load rest of the dependencies and sqlite driver is not loaded and hence it errored out
-			YB_OR_PG_CONNECTOR_PATH = filepath.Join(DEBEZIUM_DIST_DIR, "yb-grpc-connector")
-		}
-	} else {
-		// In case of source db exporter we need the path /opt/yb-voyager/debezium-server/pg-connector
-		YB_OR_PG_CONNECTOR_PATH = filepath.Join(DEBEZIUM_DIST_DIR, "pg-connector")
-	}
+	YB_OR_PG_CONNECTOR_PATH := filepath.Join(DEBEZIUM_DIST_DIR, connectorDirName(d.ExporterRole, d.Config.SourceDBType, d.Config.UseYBgRPCConnector))
 
 	log.Infof("starting debezium...")
 	d.cmd = exec.Command(filepath.Join(DEBEZIUM_DIST_DIR, "run.sh"), DEBEZIUM_CONF_FILEPATH, YB_OR_PG_CONNECTOR_PATH)

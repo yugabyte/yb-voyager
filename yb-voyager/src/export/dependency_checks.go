@@ -70,6 +70,8 @@ func CheckDependencies(sourceDBType, sourceDBVersion, exportType string, useDebe
 	case "yugabytedb":
 		missingTools = utils.CheckTools("strings")
 
+	case "yugabytedb-amp":
+
 	default:
 		return nil, goerrors.Errorf("unknown source database type %q", sourceDBType)
 	}
