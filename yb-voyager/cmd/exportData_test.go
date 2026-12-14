@@ -999,6 +999,9 @@ func TestTableListInFreshRunOfExportDataBasicYB(t *testing.T) {
 	metaDB = initMetaDB(testExportDir)
 	//Running the command level functions
 	source = *testYugabyteDBSource.Source
+	savedExporterRole := exporterRole
+	exporterRole = TARGET_DB_EXPORTER_FB_ROLE
+	defer func() { exporterRole = savedExporterRole }()
 
 	expectedPartitionsToRootMap := map[string]string{
 		"public.test_partitions_sequences_l": "public.test_partitions_sequences",
