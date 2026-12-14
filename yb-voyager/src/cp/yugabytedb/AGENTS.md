@@ -106,9 +106,6 @@ Full design: `design-specs/cp-step-claiming.md`.
   `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration
   column. Both streams also get the `cdc_*` counts.
-- **Exported CDC counts survive an export `--start-clean`.** Only tables
-  with a change since the restart are re-sent, so a quiet table keeps its
-  old `source`/`export` counts and shows a backlog that is not there.
 - **Every failed write is retried.** `exec` makes 5 attempts for any error,
   including ones the server will reject each time, reconnecting between
   attempts, with no connect or statement timeout. `Finalize` waits for every

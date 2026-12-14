@@ -220,3 +220,18 @@ func TestCDCCountingRunsWithTheCapability(t *testing.T) {
 	assert.Equal(t, int64(2), calls[1][0].Inserts)
 	assert.True(t, calls[1][0].Final)
 }
+
+func TestWithZeroCountsForResetsQuietTables(t *testing.T) {
+	orders, items, quiet := cdcTestTable("public", "orders"), cdcTestTable("sales", "items"), cdcTestTable("public", "QUIET_Table")
+	stats := cdcCounts(map[sqlname.NameTuple]tgtdb.EventCounter{orders: {TotalEvents: 2, NumInserts: 2}})
+
+	got := withZeroCountsFor(stats, []sqlname.NameTuple{orders, items, quiet})
+
+	assert.ElementsMatch(t, []sqlname.NameTuple{orders, items, quiet}, got.ActualKeys())
+	ordersCount, _ := got.Get(orders)
+	itemsCount, _ := got.Get(items)
+	quietCount, _ := got.Get(quiet)
+	assert.Equal(t, tgtdb.EventCounter{TotalEvents: 2, NumInserts: 2}, *ordersCount)
+	assert.Equal(t, tgtdb.EventCounter{}, *itemsCount)
+	assert.Equal(t, tgtdb.EventCounter{}, *quietCount)
+}

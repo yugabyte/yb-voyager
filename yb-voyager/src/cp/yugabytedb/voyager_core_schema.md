@@ -181,9 +181,8 @@ One row per table per stream, upserted in place while a command runs.
   - The write sets only these three columns and `updated_at`. A row it creates
     (changes-only, or a snapshot that wrote no row) keeps the defaults for
     `status` and the `snapshot_*` columns.
-  - `--start-clean` restarts the counts from 0. On export, a table with no
-    change since the restart keeps its old counts (see Known gaps in
-    `AGENTS.md`).
+  - `--start-clean` restarts the counts from 0. On export, every exported
+    table is written, so a table with no change since the restart reads 0.
 
 The live backlog of a table is `source`/`export` minus `target`/`import`, per
 count. The two rows are written independently, so the difference can briefly

@@ -16,12 +16,15 @@ limitations under the License.
 package cmd
 
 import (
+	"fmt"
 	"sync"
 	"time"
 
+	goerrors "github.com/go-errors/errors"
 	log "github.com/sirupsen/logrus"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/namereg"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/tgtdb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
@@ -120,10 +123,53 @@ func cdcCountsEvents(eventType string, counts *utils.StructMap[sqlname.NameTuple
 // Set while a live source export streams; stopped when Debezium exits.
 var liveExportCDCCounts *cdcCountsReporter
 
-func startLiveExportCDCCounts() {
+func startLiveExportCDCCounts() error {
+	if !controlPlane.WantsCDCEventCounts() {
+		return nil
+	}
+	tables, err := exportedTableNameTuples()
+	if err != nil {
+		return fmt.Errorf("resolve the exported tables for CDC counts: %w", err)
+	}
 	liveExportCDCCounts = startExportCDCCountsReporter(func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
-		return metaDB.GetExportedEventsStatsForExporterRole(SOURCE_DB_EXPORTER_ROLE)
+		stats, err := metaDB.GetExportedEventsStatsForExporterRole(SOURCE_DB_EXPORTER_ROLE)
+		if err != nil {
+			return nil, err
+		}
+		return withZeroCountsFor(stats, tables), nil
 	}, cdcCountsReportInterval)
+	return nil
+}
+
+func exportedTableNameTuples() ([]sqlname.NameTuple, error) {
+	msr, err := metaDB.GetMigrationStatusRecord()
+	if err != nil {
+		return nil, fmt.Errorf("get migration status record: %w", err)
+	}
+	if msr == nil {
+		return nil, goerrors.Errorf("migration status record not found")
+	}
+	var tables []sqlname.NameTuple
+	for _, name := range msr.TableListExportedFromSource {
+		table, err := namereg.NameReg.LookupTableName(name)
+		if err != nil {
+			return nil, fmt.Errorf("lookup table %s in name registry: %w", name, err)
+		}
+		tables = append(tables, table)
+	}
+	return tables, nil
+}
+
+// withZeroCountsFor adds a zero counter for each table with no exported
+// changes yet. After --start-clean the stats hold only tables changed since,
+// so without it a quiet table would keep its counts from before the restart.
+func withZeroCountsFor(stats *utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], tables []sqlname.NameTuple) *utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter] {
+	for _, table := range tables {
+		if _, ok := stats.Get(table); !ok {
+			stats.Put(table, &tgtdb.EventCounter{})
+		}
+	}
+	return stats
 }
 
 // Returns nil, and never reads, when the control plane does not record CDC counts.
