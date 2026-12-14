@@ -40,10 +40,6 @@ type ExportDataSourceDBExporterStatusRecord struct {
 	// has not recorded one yet; an empty map means it ran with no exclusions. The target exporter
 	// reads it to inherit these exclusions.
 	ExcludedColumns map[string][]string `json:"excludedColumns"`
-
-	// SkippedChecks is every --skip-checks value the source exporter has been run with. The
-	// auto-started export data from target is passed these as its --skip-checks.
-	SkippedChecks []string `json:"skippedChecks,omitempty"`
 }
 
 const EXPORT_DATA_SOURCE_DB_EXPORTER_STATUS_KEY = "export_data_source_db_exporter_status"

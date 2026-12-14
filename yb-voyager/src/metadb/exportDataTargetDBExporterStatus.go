@@ -27,9 +27,6 @@ type ExportDataTargetDBExporterStatusRecord struct {
 	// (NameTuple.ForKey()) -> excluded column names. Nil means the target exporter has not
 	// recorded one yet.
 	ExcludedColumns map[string][]string `json:"excludedColumns"`
-
-	// SkippedChecks is every --skip-checks value the target exporter has been run with.
-	SkippedChecks []string `json:"skippedChecks,omitempty"`
 }
 
 const EXPORT_DATA_TARGET_DB_EXPORTER_STATUS_KEY = "export_data_target_db_exporter_status"

@@ -431,11 +431,11 @@ export-data-from-source:
   ### Column names are matched ignoring case; if the table has columns differing only in case, write the column's exact case. Double-quote case-sensitive table names.
   # exclude-column-list: 'public.orders:note,Meta;"Sales":geom'
 
-  ### Comma-separated list of export data checks to skip. Supported: deferrable_constraints
+  ### Comma-separated list of export data guardrail checks to skip. Supported: deferrable_constraints
   ### deferrable_constraints: by default, export data fails if a table has a DEFERRABLE UNIQUE or PRIMARY KEY constraint, because
   ### change events are applied on the target with immediate constraint checking. Skip it only if the application never relies on deferring these checks.
-  ### Each run, including a resume, skips only the checks set here. The export data from target started after cutover skips them too.
-  # skip-checks: deferrable_constraints
+  ### Applies only to the current run of the command.
+  # skip-guardrail-checks: deferrable_constraints
 
   ### Number of Parallel Jobs to extract data from source database.
   ### Default - 4
@@ -765,11 +765,11 @@ export-data-from-target:
   ### Changes made on the target to these columns are not exported. For partitioned tables, specify the root table. Primary key columns cannot be excluded.
   # exclude-column-list: 'public.orders:note,search_query'
 
-  ### Comma-separated list of export data checks to skip. Supported: deferrable_constraints
+  ### Comma-separated list of export data guardrail checks to skip. Supported: deferrable_constraints
   ### deferrable_constraints: by default, export data fails if a table has a DEFERRABLE UNIQUE or PRIMARY KEY constraint, because
   ### change events are applied on the target with immediate constraint checking. Skip it only if the application never relies on deferring these checks.
-  ### When voyager starts this command after cutover, it passes the checks skipped in export-data-from-source, overriding this value.
-  # skip-checks: deferrable_constraints
+  ### Applies only to the current run of the command.
+  # skip-guardrail-checks: deferrable_constraints
 
   ### Log level for the command
   ### Note: This overrides the global log-level parameter for this command only.

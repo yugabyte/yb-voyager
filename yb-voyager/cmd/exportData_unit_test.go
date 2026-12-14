@@ -905,7 +905,7 @@ func TestParseExportDataChecksToSkip(t *testing.T) {
 		{name: "unset skips nothing", raw: "", want: []string{}},
 		{name: "deferrable_constraints", raw: "deferrable_constraints", want: []string{"deferrable_constraints"}},
 		{name: "spaces and empty entries are trimmed", raw: " deferrable_constraints , ", want: []string{"deferrable_constraints"}},
-		{name: "an unknown name is an error", raw: "deferrable_constraints,non_pk", wantErr: "unknown --skip-checks value(s) [non_pk]; supported: deferrable_constraints"},
+		{name: "an unknown name is an error", raw: "deferrable_constraints,non_pk", wantErr: "unknown --skip-guardrail-checks value(s) [non_pk]; supported: deferrable_constraints"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -918,108 +918,4 @@ func TestParseExportDataChecksToSkip(t *testing.T) {
 			assert.ElementsMatch(t, tt.want, got)
 		})
 	}
-}
-
-func TestResolveExportDataChecksToSkip(t *testing.T) {
-	t.Run("source exporter records its flag and a resume without the flag replaces it", func(t *testing.T) {
-		mdb := initMetaDB(t.TempDir())
-		got, err := resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "deferrable_constraints")
-		require.NoError(t, err)
-		assert.Equal(t, []string{"deferrable_constraints"}, got)
-		sourceSkipped, err := getSourceExporterSkippedChecks(mdb)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"deferrable_constraints"}, sourceSkipped)
-		targetSkipped, err := getTargetExporterSkippedChecks(mdb)
-		require.NoError(t, err)
-		assert.Empty(t, targetSkipped)
-
-		got, err = resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "")
-		require.NoError(t, err)
-		assert.Empty(t, got)
-		sourceSkipped, err = getSourceExporterSkippedChecks(mdb)
-		require.NoError(t, err)
-		assert.Empty(t, sourceSkipped)
-	})
-
-	t.Run("source exporter without the flag skips nothing", func(t *testing.T) {
-		mdb := initMetaDB(t.TempDir())
-		got, err := resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "")
-		require.NoError(t, err)
-		assert.Empty(t, got)
-	})
-
-	for _, role := range []string{TARGET_DB_EXPORTER_FB_ROLE, TARGET_DB_EXPORTER_FF_ROLE} {
-		t.Run(role+" records under its own role", func(t *testing.T) {
-			mdb := initMetaDB(t.TempDir())
-			got, err := resolveExportDataChecksToSkip(mdb, role, "deferrable_constraints")
-			require.NoError(t, err)
-			assert.Equal(t, []string{"deferrable_constraints"}, got)
-
-			targetSkipped, err := getTargetExporterSkippedChecks(mdb)
-			require.NoError(t, err)
-			assert.Equal(t, []string{"deferrable_constraints"}, targetSkipped)
-			sourceSkipped, err := getSourceExporterSkippedChecks(mdb)
-			require.NoError(t, err)
-			assert.Empty(t, sourceSkipped)
-		})
-
-		t.Run(role+" does not read the source exporter's record", func(t *testing.T) {
-			mdb := initMetaDB(t.TempDir())
-			_, err := resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "deferrable_constraints")
-			require.NoError(t, err)
-
-			got, err := resolveExportDataChecksToSkip(mdb, role, "")
-			require.NoError(t, err)
-			assert.Empty(t, got)
-		})
-	}
-
-	t.Run("an unknown name is an error and records nothing", func(t *testing.T) {
-		mdb := initMetaDB(t.TempDir())
-		_, err := resolveExportDataChecksToSkip(mdb, SOURCE_DB_EXPORTER_ROLE, "non_pk")
-		require.EqualError(t, err, "unknown --skip-checks value(s) [non_pk]; supported: deferrable_constraints")
-		sourceSkipped, err := getSourceExporterSkippedChecks(mdb)
-		require.NoError(t, err)
-		assert.Empty(t, sourceSkipped)
-	})
-}
-
-func TestCopySkippedExportDataChecksToNextIteration(t *testing.T) {
-	currentMetaDB := initMetaDB(t.TempDir())
-	_, err := resolveExportDataChecksToSkip(currentMetaDB, SOURCE_DB_EXPORTER_ROLE, "deferrable_constraints")
-	require.NoError(t, err)
-	_, err = resolveExportDataChecksToSkip(currentMetaDB, TARGET_DB_EXPORTER_FB_ROLE, "deferrable_constraints")
-	require.NoError(t, err)
-	nextIterationMetaDB := initMetaDB(t.TempDir())
-
-	require.NoError(t, copySkippedExportDataChecksToNextIteration(currentMetaDB, nextIterationMetaDB))
-	// a re-run of iteration setup copies the same checks again
-	require.NoError(t, copySkippedExportDataChecksToNextIteration(currentMetaDB, nextIterationMetaDB))
-
-	sourceSkipped, err := getSourceExporterSkippedChecks(nextIterationMetaDB)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"deferrable_constraints"}, sourceSkipped)
-	targetSkipped, err := getTargetExporterSkippedChecks(nextIterationMetaDB)
-	require.NoError(t, err)
-	assert.Equal(t, []string{"deferrable_constraints"}, targetSkipped)
-}
-
-func TestGenerateExportDataFromTargetCommandPassesSourceSkippedChecks(t *testing.T) {
-	useExcludeColumnsTestMetaDB(t, SOURCE_DB_EXPORTER_ROLE)
-	savedCfgFile := cfgFile
-	t.Cleanup(func() { cfgFile = savedCfgFile })
-	cfgFile = ""
-	require.NoError(t, metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {}))
-	msr, err := metaDB.GetMigrationStatusRecord()
-	require.NoError(t, err)
-	require.NotNil(t, msr)
-
-	cmd := generateExportDataFromTargetCommand(msr, nil, []string{"deferrable_constraints"})
-	i := slices.Index(cmd, "--skip-checks")
-	require.NotEqual(t, -1, i, "command: %v", cmd)
-	require.Less(t, i+1, len(cmd))
-	assert.Equal(t, "deferrable_constraints", cmd[i+1])
-
-	cmd = generateExportDataFromTargetCommand(msr, nil, nil)
-	assert.NotContains(t, cmd, "--skip-checks")
 }
