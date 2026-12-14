@@ -60,7 +60,7 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **Step claiming: live flows are unsupported.** `export data` and `import
   data` claim whatever the export type. At cutover they hand off with
   `syscall.Exec`, which runs no exit handler, so the step execution stays
-  `running`. The exec'd command claims nothing, so its control plane writes
+  `running` (queued events are written first). The exec'd command claims nothing, so its control plane writes
   are refused.
 - **Step claiming: a done event dropped before the publisher is lost.** A
   non-string assessment report or a marshal failure drops it before it is

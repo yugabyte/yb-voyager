@@ -467,6 +467,8 @@ func startExportDataFromSourceOnNextIteration() {
 
 	packAndSendImportDataToSourcePayload(COMPLETE, nil)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager export data from source: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -749,6 +751,8 @@ func startExportDataFromTargetIfRequired() {
 
 	sendImportDataPayloadToCallhomeAndControlPlane()
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager export data from target: %w\n Please re-run with command :\n%s", execErr, cmdStr)
