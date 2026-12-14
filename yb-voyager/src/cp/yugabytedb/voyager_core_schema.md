@@ -111,8 +111,9 @@ entries:
 - `data.changes_import_started` is written when streaming starts.
 - `--export-type changes-only` writes only `data.changes_import_started`.
 - A resumed import (no `--start-clean`) whose snapshot is already loaded
-  writes no snapshot entries. It re-writes `data.changes_import_started`, which
-  is already true.
+  re-writes only `data.snapshot_imported`, so a lost first write is repaired;
+  it never re-writes the started entry, which would unset it. It re-writes
+  `data.changes_import_started`, which is already true.
 - Cutover to target: when the target importer detects it, one statement
   writes `cutover.import_processing_started` and `data.changes_imported`, and
   unsets `cutover.import_processed` if it is currently true.

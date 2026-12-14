@@ -97,7 +97,8 @@ Full design: `design-specs/cp-step-claiming.md`.
   `cutover.import_processing_started` with `data.changes_imported` in one
   statement, then `cutover.import_processed`; a `--start-clean` re-run leaves
   `data.changes_import_started` true during its new snapshot. A resume after
-  the snapshot finished and a changes-only import write no snapshot entries.
+  the snapshot finished re-sends only `data.snapshot_imported`; a changes-only
+  import writes no snapshot entries.
   Both exit paths for an already-processed cutover re-send the done entries
   (`data.changes_*` and `cutover.*_processed`) first, so the command still
   exits non-zero. Cutover is complete when both `cutover.*_processed` are set.
