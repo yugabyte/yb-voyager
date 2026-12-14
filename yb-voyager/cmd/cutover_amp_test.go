@@ -51,3 +51,31 @@ func TestIterativeCutoverSupported(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckTargetDBTypeKnownForCutover(t *testing.T) {
+	tests := []struct {
+		name               string
+		prepareForFallBack bool
+		fallForwardEnabled bool
+		targetDBConf       *tgtdb.TargetConf
+		expectedErr        string
+	}{
+		{"fall-back before import data started", true, false, nil,
+			"start 'import data' before initiating cutover to target with fall-back or fall-forward: the target database type is not known yet"},
+		{"fall-forward before import data started", false, true, nil,
+			"start 'import data' before initiating cutover to target with fall-back or fall-forward: the target database type is not known yet"},
+		{"no fall-back or fall-forward before import data started", false, false, nil, ""},
+		{"fall-back with a known amp target", true, false, &tgtdb.TargetConf{TargetDBType: YUGABYTEDB_AMP}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			msr := &metadb.MigrationStatusRecord{FallForwardEnabled: tt.fallForwardEnabled, TargetDBConf: tt.targetDBConf}
+			err := checkTargetDBTypeKnownForCutover(msr, tt.prepareForFallBack)
+			if tt.expectedErr == "" {
+				assert.NoError(t, err)
+				return
+			}
+			assert.EqualError(t, err, tt.expectedErr)
+		})
+	}
+}

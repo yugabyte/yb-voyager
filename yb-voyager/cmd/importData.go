@@ -627,6 +627,9 @@ func setImportTypeAndIdentityColumnMetaDBKeyForImporterRole(importerRole string)
 		if record.ExportTypeFromSource == CHANGES_ONLY {
 			return goerrors.Errorf("cannot import data to source-replica. Export type is changes-only.")
 		}
+		if isYugabyteDBAmpTarget(record) {
+			return goerrors.Errorf("cannot import data to source-replica. Fall-forward is not supported for --target-db-type %s.", YUGABYTEDB_AMP)
+		}
 		updateFallForwardEnabledInMetaDB()
 		identityColumnsMetaDBKey = metadb.FF_DB_IDENTITY_COLUMNS_KEY
 	case SOURCE_DB_IMPORTER_ROLE:
