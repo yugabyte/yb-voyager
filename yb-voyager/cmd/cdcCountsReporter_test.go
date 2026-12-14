@@ -179,7 +179,8 @@ func TestCDCCountingIsOffWithoutTheCapability(t *testing.T) {
 	var exportReads, importReads atomic.Int64
 
 	exportReporter := startExportCDCCountsReporter(countingCDCReader(&exportReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
-	importReporter := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
+	importReporter, err := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Millisecond)
+	require.NoError(t, err)
 	assert.Nil(t, exportReporter)
 	assert.Nil(t, importReporter)
 	assert.Nil(t, liveImportAppliedCounts)
@@ -200,7 +201,8 @@ func TestCDCCountingRunsWithTheCapability(t *testing.T) {
 	var exportReads, importReads atomic.Int64
 
 	exportReporter := startExportCDCCountsReporter(countingCDCReader(&exportReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 4}}), time.Hour)
-	importReporter := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Hour)
+	importReporter, err := startImportCDCCountsReporter(countingCDCReader(&importReads, map[sqlname.NameTuple]tgtdb.EventCounter{orders: {NumInserts: 1}}), time.Hour)
+	require.NoError(t, err)
 	require.NotNil(t, exportReporter)
 	require.NotNil(t, importReporter)
 	require.NotNil(t, liveImportAppliedCounts)
@@ -219,6 +221,19 @@ func TestCDCCountingRunsWithTheCapability(t *testing.T) {
 	assert.Equal(t, "IMPORT CHANGES", calls[1][0].EventType)
 	assert.Equal(t, int64(2), calls[1][0].Inserts)
 	assert.True(t, calls[1][0].Final)
+}
+
+func TestImportCDCCountsSeedReadErrorIsReturned(t *testing.T) {
+	recorder := useCDCCountsRecorder(t)
+	t.Cleanup(func() { liveImportAppliedCounts = nil })
+	r, err := startImportCDCCountsReporter(func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+		return nil, errors.New("target unreachable")
+	}, time.Millisecond)
+
+	assert.EqualError(t, err, "target unreachable")
+	assert.Nil(t, r)
+	assert.Nil(t, liveImportAppliedCounts)
+	assert.Empty(t, recorder.recorded())
 }
 
 func TestWithZeroCountsForResetsQuietTables(t *testing.T) {

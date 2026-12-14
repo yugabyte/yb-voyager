@@ -232,7 +232,7 @@ func (a *appliedCDCCounts) snapshot() (*utils.StructMap[sqlname.NameTuple, *tgtd
 // processEvents goroutine starts; nil otherwise.
 var liveImportAppliedCounts *appliedCDCCounts
 
-func startLiveImportCDCCounts(state *ImportDataState, tableNames []sqlname.NameTuple) *cdcCountsReporter {
+func startLiveImportCDCCounts(state *ImportDataState, tableNames []sqlname.NameTuple) (*cdcCountsReporter, error) {
 	return startImportCDCCountsReporter(func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
 		return state.GetImportedEventsStatsForTableList(tableNames, migrationUUID)
 	}, cdcCountsReportInterval)
@@ -240,18 +240,16 @@ func startLiveImportCDCCounts(state *ImportDataState, tableNames []sqlname.NameT
 
 // startImportCDCCountsReporter starts reporting the target importer's applied
 // counts. It returns nil, and leaves the per-batch accounting off, when the
-// control plane does not record CDC counts (without reading the seed) or the
-// seed cannot be read.
-func startImportCDCCountsReporter(readSeed cdcCountsReader, interval time.Duration) *cdcCountsReporter {
+// control plane does not record CDC counts; the seed is then not read.
+func startImportCDCCountsReporter(readSeed cdcCountsReader, interval time.Duration) (*cdcCountsReporter, error) {
 	liveImportAppliedCounts = nil
 	if !controlPlane.WantsCDCEventCounts() {
-		return nil
+		return nil, nil
 	}
 	seed, err := readSeed()
 	if err != nil {
-		log.Warnf("not reporting applied CDC counts to the control plane: %v", err)
-		return nil
+		return nil, err
 	}
 	liveImportAppliedCounts = newAppliedCDCCounts(seed)
-	return startCDCCountsReporter("IMPORT CHANGES", liveImportAppliedCounts.snapshot, interval)
+	return startCDCCountsReporter("IMPORT CHANGES", liveImportAppliedCounts.snapshot, interval), nil
 }
