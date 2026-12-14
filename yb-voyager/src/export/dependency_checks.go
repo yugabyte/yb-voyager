@@ -71,6 +71,7 @@ func CheckDependencies(sourceDBType, sourceDBVersion, exportType string, useDebe
 		missingTools = utils.CheckTools("strings")
 
 	case "yugabytedb-amp":
+		// Streamed with the PostgreSQL connector only: needs just the Java and Debezium checks below.
 
 	default:
 		return nil, goerrors.Errorf("unknown source database type %q", sourceDBType)

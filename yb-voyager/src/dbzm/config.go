@@ -31,6 +31,7 @@ import (
 	"github.com/samber/lo"
 	log "github.com/sirupsen/logrus"
 
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/constants"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 )
 
@@ -348,7 +349,7 @@ func (c *Config) String() string {
 
 	var conf string
 	switch c.SourceDBType {
-	case "postgresql", "yugabytedb-amp":
+	case "postgresql", constants.YUGABYTEDB_AMP:
 		conf = fmt.Sprintf(postgresConfigTemplate,
 			quarkusLogPort,
 			c.LogLevel,

@@ -65,6 +65,8 @@ func TestConfigStringForYugabyteDBAmpTargetExporter(t *testing.T) {
 	conf := config.String()
 
 	assert.Contains(t, conf, "\ndebezium.source.connector.class=io.debezium.connector.postgresql.PostgresConnector\n")
+	assert.Contains(t, conf, "\ndebezium.source.table.include.list=public.orders,Sales.Items\n")
+	assert.Contains(t, conf, "\ndebezium.source.schema.include.list=public,Sales\n")
 	assert.Contains(t, conf, "\ndebezium.source.plugin.name=pgoutput\n")
 	assert.Contains(t, conf, "\ndebezium.source.snapshot.mode=never\n")
 	assert.Contains(t, conf, "\ndebezium.source.slot.name=voyager_slot")

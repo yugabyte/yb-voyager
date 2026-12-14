@@ -649,6 +649,7 @@ export-data-from-target:
   ### This speeds up change data capture from target YugabyteDB. 
   ### Disable transaction ordering only if the tables under migration do not have unique keys or the app does not modify/reuse the unique keys.
   ### Note: This is applicable only when exporting data from target YugabyteDB using the gRPC connector.
+  ### Not applicable for target-db-type yugabytedb-amp.
   ### Accepted values (true, false, yes, no, 0, 1) 
   ### Default - true
   # transaction-ordering: true 

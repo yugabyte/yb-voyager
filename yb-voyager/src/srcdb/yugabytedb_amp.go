@@ -20,7 +20,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/jackc/pglogrepl"
 	"github.com/samber/lo"
 	log "github.com/sirupsen/logrus"
 
@@ -45,7 +44,11 @@ func newYugabyteDBAmp(s *Source) *YugabyteDBAmp {
 }
 
 func (amp *YugabyteDBAmp) CheckSourceDBVersion(exportType string) error {
-	return checkPGVersionInSupportedRange(amp.GetVersion(), exportType, MAX_SUPPORTED_AMP_PG_VERSION)
+	err := checkPGVersionInSupportedRange(amp.GetVersion(), exportType, MAX_SUPPORTED_AMP_PG_VERSION)
+	if err != nil {
+		return fmt.Errorf("YugabyteDB AMP (target) PostgreSQL version: %w", err)
+	}
+	return nil
 }
 
 func (amp *YugabyteDBAmp) CreateOrGetReplicationSlotAndPublication(replicationSlotName string, publicationName string, tableList []sqlname.NameTuple) error {
@@ -86,9 +89,7 @@ func (amp *YugabyteDBAmp) CreateOrGetReplicationSlotAndPublication(replicationSl
 			log.Errorf("close replication connection: %v", err)
 		}
 	}()
-	log.Infof("creating replication slot %s", replicationSlotName)
-	_, err = pglogrepl.CreateReplicationSlot(context.Background(), replicationConn, replicationSlotName, "pgoutput",
-		pglogrepl.CreateReplicationSlotOptions{Mode: pglogrepl.LogicalReplication})
+	_, err = amp.CreateLogicalReplicationSlot(replicationConn, replicationSlotName, false)
 	if err != nil {
 		return fmt.Errorf("create replication slot %s: %w", replicationSlotName, err)
 	}

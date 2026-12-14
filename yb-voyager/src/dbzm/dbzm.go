@@ -35,6 +35,7 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/config"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/constants"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 )
 
@@ -149,8 +150,7 @@ func GetLogicalConnectorYBVersion() (string, error) {
 }
 
 func connectorDirName(exporterRole string, sourceDBType string, useYBgRPCConnector bool) string {
-	if !isTargetDBExporter(exporterRole) || sourceDBType != "yugabytedb" {
-		// YugabyteDB AMP, as the target of a fall-back, is streamed with the PostgreSQL connector.
+	if !isTargetDBExporter(exporterRole) || sourceDBType == constants.YUGABYTEDB_AMP {
 		return "pg-connector"
 	}
 	if useYBgRPCConnector {
