@@ -132,6 +132,8 @@ public class YbExporterConsumer extends BaseChangeConsumer {
                 throw new IllegalStateException(msg);
             }
             String pid = String.valueOf(ProcessHandle.current().pid());
+            // Write through lockChannel only: on Linux, closing any other handle to this file (e.g. Files.writeString)
+            // releases this process's lock on it.
             lockChannel.truncate(0);
             lockChannel.write(ByteBuffer.wrap((pid + "\n").getBytes(StandardCharsets.UTF_8)), 0);
             lockChannel.force(true);
