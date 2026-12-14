@@ -124,7 +124,8 @@ func exportDataCommandPreRun(cmd *cobra.Command, args []string) {
 	if err := validateSchemaSnapshotCaptureInterval(cmd); err != nil {
 		utils.ErrExit("failed to validate export flags: %w", err)
 	}
-	if _, err := parseExportDataChecksToSkip(skipGuardrailChecks); err != nil {
+	exportDataChecksToSkip, err = parseExportDataChecksToSkip(skipGuardrailChecks)
+	if err != nil {
 		utils.ErrExit("failed to validate export flags: %w", err)
 	}
 	markFlagsRequired(cmd)
@@ -770,10 +771,6 @@ func exportData() (failure error) {
 	checkSourceDBCharset()
 	saveSourceDBConfInMSR()
 	saveExportTypeInMSR()
-	checksToSkip, err := parseExportDataChecksToSkip(skipGuardrailChecks)
-	if err != nil {
-		utils.ErrExit("%w", err)
-	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -790,7 +787,7 @@ func exportData() (failure error) {
 	}
 
 	// finalizing table list and column list to be exported based on the datatypes supported by the source DB
-	finalTableList, tablesColumnList := finalizeTableAndColumnList(finalTableList, partitionsToRootTableMap, checksToSkip)
+	finalTableList, tablesColumnList := finalizeTableAndColumnList(finalTableList, partitionsToRootTableMap, exportDataChecksToSkip)
 	handleEmptyTableListForExport(finalTableList)
 
 	// Persist source STORED generated columns so import data to target can decide the CDC
@@ -993,6 +990,7 @@ func exportData() (failure error) {
 }
 
 var skipGuardrailChecks string
+var exportDataChecksToSkip []string
 
 const exportDataCheckDeferrableConstraints = "deferrable_constraints"
 
@@ -2451,7 +2449,8 @@ func reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTable
 		return
 	}
 	if lo.Contains(checksToSkip, exportDataCheckDeferrableConstraints) {
-		utils.PrintAndLogfWarning("Skipping the DEFERRABLE UNIQUE and PRIMARY KEY constraints check (--skip-guardrail-checks includes %s).", exportDataCheckDeferrableConstraints)
+		utils.PrintAndLogfWarning("Skipping the DEFERRABLE UNIQUE and PRIMARY KEY constraints check (--skip-guardrail-checks includes %s). "+
+			"This is unsafe: if the application relies on deferring these checks, streaming changes can fail on the target with unique constraint violations.", exportDataCheckDeferrableConstraints)
 		return
 	}
 	tablesWithDeferrableUKAndPK, err := source.DB().GetTablesHavingUniqueAndPKDeferrableConstraint(finalTableList)
