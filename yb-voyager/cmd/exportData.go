@@ -187,15 +187,6 @@ func handleCutoverAlreadyProcessedForExportData() {
 	startFurtherCommandsAfterCurrentExportData()
 }
 
-// The previous run processed cutover but its done entries may not have been
-// written. Re-send them before exiting. Finalize waits for them, since ErrExit
-// exits without sending queued events.
-func resendCutoverExportDoneEntries() {
-	sendChangesExportCompletedEvent()
-	sendCutoverExportProcessedEvent()
-	controlPlane.Finalize()
-}
-
 func startFurtherCommandsAfterCurrentExportData() {
 	//Fallback import data to source command after export data from source
 	startFallBackSetupIfRequired()
@@ -1033,14 +1024,6 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	sendCutoverExportProcessingStartedIfLiveSourceExport()
 	injectAfterCompletingDebezium()
 	return nil
-}
-
-// The detected flag is also set when a snapshot-only Debezium export ends, so
-// this is limited to a live export.
-func sendCutoverExportProcessingStartedIfLiveSourceExport() {
-	if exporterRole == SOURCE_DB_EXPORTER_ROLE && changeStreamingIsEnabled(exportType) {
-		sendCutoverExportProcessingStartedEvent()
-	}
 }
 
 func updateCutoverDetectedFlag(exporterRole string) error {
@@ -3268,11 +3251,3 @@ func copyExcludedColumnsToNextIteration(currentMetaDB *metadb.MetaDB, nextIterat
 // Tells the control plane which replication slot and publication a live
 // source export created, so they can be shown and cleaned up. Also sent on a
 // resume, with the names the first run stored in the MSR.
-func reportCDCResources(role, dbType, slot, publication string) {
-	if role != SOURCE_DB_EXPORTER_ROLE || dbType != POSTGRESQL {
-		return
-	}
-	event := cp.CDCResourcesEvent{ReplicationSlot: slot, Publication: publication}
-	initBaseSourceEvent(&event.BaseEvent, "CDC RESOURCES")
-	controlPlane.ReportCDCResources(&event)
-}

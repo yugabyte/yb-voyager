@@ -117,6 +117,10 @@ Full design: `design-specs/cp-step-claiming.md`.
   same names. The write is not retried past
   `exec`'s attempts and a failure is only logged; a platform that never sees
   the document cannot list the slot and publication for cleanup.
+- **CDC counts are written synchronously, as complete totals.** The command
+  sends every table's cumulative totals every 5 s and once when streaming
+  stops. `UpdateCDCEventCounts` writes them in one upsert and returns; a failed
+  write is logged, and the next tick writes newer totals.
 - **Every failed write is retried.** `exec` makes 5 attempts for any error,
   including ones the server will reject each time, reconnecting between
   attempts, with no connect or statement timeout. `Finalize` waits for every
