@@ -341,8 +341,6 @@ type UpdateCDCEventCountsEvent struct {
 	Inserts   int64
 	Updates   int64
 	Deletes   int64
-	// Streaming stopped: record it whatever the throttle says.
-	Final bool
 }
 
 // Sent on a resume that finds cutover to target already processed.
