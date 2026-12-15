@@ -30,7 +30,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -38,10 +37,10 @@ import (
 const (
 	gatherAssessmentMetadataDataDir = "data"
 	gatherAssessmentMetadataDirName = "gather-assessment-metadata"
-	appleDoublePrefix               = "._"
 )
 
-type archivedScript struct {
+type archiveEntry struct {
+	isDir      bool
 	content    string
 	executable bool
 }
@@ -49,38 +48,49 @@ type archivedScript struct {
 // Release installs unpack the archive while local-source installs (and so all of CI) rsync the
 // directory, so only this test notices when a script is edited without regenerating the archive.
 func TestGatherAssessmentMetadataArchiveMatchesSourceDir(t *testing.T) {
-	sourceScripts, err := readGatherAssessmentMetadataDir(filepath.Join(gatherAssessmentMetadataDataDir, gatherAssessmentMetadataDirName))
+	sourceEntries, err := readGatherAssessmentMetadataDir(filepath.Join(gatherAssessmentMetadataDataDir, gatherAssessmentMetadataDirName))
 	require.NoError(t, err)
-	require.NotEmpty(t, sourceScripts)
+	require.NotEmpty(t, sourceEntries)
 
 	archivePath := filepath.Join(gatherAssessmentMetadataDataDir, gatherAssessmentMetadataDirName+".tar.gz")
-	archivedScripts, err := readGatherAssessmentMetadataArchive(archivePath)
+	archivedEntries, err := readGatherAssessmentMetadataArchive(archivePath)
 	require.NoError(t, err)
 
 	regenerateHint := fmt.Sprintf("%s is out of sync with %s/; regenerate it from %s with: COPYFILE_DISABLE=1 tar -czf %s.tar.gz %s",
 		archivePath, gatherAssessmentMetadataDirName, gatherAssessmentMetadataDataDir, gatherAssessmentMetadataDirName, gatherAssessmentMetadataDirName)
 
-	assert.ElementsMatch(t, lo.Keys(sourceScripts), lo.Keys(archivedScripts), regenerateHint)
-	for name, sourceScript := range sourceScripts {
-		archivedScript, ok := archivedScripts[name]
-		if !ok {
-			continue
-		}
+	for name := range archivedEntries {
+		_, ok := sourceEntries[name]
+		assert.True(t, ok, "archive entry %s is not in %s/; %s", name, gatherAssessmentMetadataDirName, regenerateHint)
+	}
+	for name, sourceEntry := range sourceEntries {
 		t.Run(name, func(t *testing.T) {
-			assert.Equal(t, sourceScript.content, archivedScript.content, regenerateHint)
-			assert.Equal(t, sourceScript.executable, archivedScript.executable, "executable bit differs; %s", regenerateHint)
+			archivedEntry, ok := archivedEntries[name]
+			require.True(t, ok, "%s is missing from the archive; %s", name, regenerateHint)
+			assert.Equal(t, sourceEntry.isDir, archivedEntry.isDir, "entry type differs; %s", regenerateHint)
+			assert.Equal(t, sourceEntry.content, archivedEntry.content, regenerateHint)
+			assert.Equal(t, sourceEntry.executable, archivedEntry.executable, "executable bit differs; %s", regenerateHint)
 		})
 	}
 }
 
-func readGatherAssessmentMetadataDir(dir string) (map[string]archivedScript, error) {
-	scripts := make(map[string]archivedScript)
+func readGatherAssessmentMetadataDir(dir string) (map[string]archiveEntry, error) {
+	entries := make(map[string]archiveEntry)
 	err := filepath.WalkDir(dir, func(filePath string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if entry.IsDir() || strings.HasPrefix(entry.Name(), appleDoublePrefix) {
+		relPath, err := filepath.Rel(filepath.Dir(dir), filePath)
+		if err != nil {
+			return fmt.Errorf("relative path of %s: %w", filePath, err)
+		}
+		name := filepath.ToSlash(relPath)
+		if entry.IsDir() {
+			entries[name] = archiveEntry{isDir: true}
 			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s has unexpected type %s", filePath, entry.Type())
 		}
 		info, err := entry.Info()
 		if err != nil {
@@ -90,20 +100,16 @@ func readGatherAssessmentMetadataDir(dir string) (map[string]archivedScript, err
 		if err != nil {
 			return fmt.Errorf("read %s: %w", filePath, err)
 		}
-		relPath, err := filepath.Rel(filepath.Dir(dir), filePath)
-		if err != nil {
-			return fmt.Errorf("relative path of %s: %w", filePath, err)
-		}
-		scripts[filepath.ToSlash(relPath)] = archivedScript{content: string(content), executable: info.Mode()&0o111 != 0}
+		entries[name] = archiveEntry{content: string(content), executable: info.Mode()&0o111 != 0}
 		return nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("walk %s: %w", dir, err)
 	}
-	return scripts, nil
+	return entries, nil
 }
 
-func readGatherAssessmentMetadataArchive(archivePath string) (map[string]archivedScript, error) {
+func readGatherAssessmentMetadataArchive(archivePath string) (map[string]archiveEntry, error) {
 	file, err := os.Open(archivePath)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", archivePath, err)
@@ -116,18 +122,22 @@ func readGatherAssessmentMetadataArchive(archivePath string) (map[string]archive
 	}
 	defer gzipReader.Close()
 
-	scripts := make(map[string]archivedScript)
+	entries := make(map[string]archiveEntry)
 	tarReader := tar.NewReader(gzipReader)
 	for {
 		header, err := tarReader.Next()
 		if errors.Is(err, io.EOF) {
-			return scripts, nil
+			return entries, nil
 		}
 		if err != nil {
 			return nil, fmt.Errorf("read %s: %w", archivePath, err)
 		}
 		name := path.Clean(strings.TrimPrefix(header.Name, "./"))
-		if header.Typeflag == tar.TypeDir || strings.HasPrefix(path.Base(name), appleDoublePrefix) {
+		if _, ok := entries[name]; ok {
+			return nil, fmt.Errorf("%s: duplicate entry %s", archivePath, header.Name)
+		}
+		if header.Typeflag == tar.TypeDir {
+			entries[name] = archiveEntry{isDir: true}
 			continue
 		}
 		if header.Typeflag != tar.TypeReg {
@@ -137,6 +147,6 @@ func readGatherAssessmentMetadataArchive(archivePath string) (map[string]archive
 		if err != nil {
 			return nil, fmt.Errorf("read %s from %s: %w", header.Name, archivePath, err)
 		}
-		scripts[name] = archivedScript{content: string(content), executable: header.Mode&0o111 != 0}
+		entries[name] = archiveEntry{content: string(content), executable: header.Mode&0o111 != 0}
 	}
 }
