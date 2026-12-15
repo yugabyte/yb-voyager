@@ -35,13 +35,13 @@ import (
 	"golang.org/x/exp/slices"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/config"
-	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/datafile"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/dbzm"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/errs"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metrics"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/namereg"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/reporter/stats"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/srcdb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
@@ -458,11 +458,9 @@ func debeziumFailure(err error, reachedStreaming bool) error {
 func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[string]int64) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// Started once streaming begins; sends the final counts when Debezium exits.
-	defer func() {
-		liveExportCDCCounts.Stop()
-		liveExportCDCCounts = nil
-	}()
+	// Started once streaming begins; publishes the final totals when Debezium exits.
+	var cdcTotals *stats.CDCTotalsReporter
+	defer func() { cdcTotals.Stop() }()
 	if config.SnapshotMode != "never" {
 		err := metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
 			record.SnapshotMechanism = "debezium"
@@ -503,7 +501,7 @@ func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[st
 		}
 		progressTracker.UpdateProgress(status)
 		if !snapshotComplete {
-			snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx)
+			snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx, &cdcTotals)
 			if err != nil {
 				return fmt.Errorf("failed to check if snapshot is complete: %w", err)
 			}
@@ -520,7 +518,7 @@ func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[st
 		if err != nil {
 			return fmt.Errorf("failed to read export status: %w", err)
 		}
-		snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx)
+		snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx, &cdcTotals)
 		if !snapshotComplete || err != nil {
 			return fmt.Errorf("snapshot was not completed: %w", err)
 		}
@@ -591,7 +589,7 @@ func calculateStreamingProgress(ctx context.Context) {
 
 }
 
-func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStatus, progressTracker *ProgressTracker, ctx context.Context) (bool, error) {
+func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStatus, progressTracker *ProgressTracker, ctx context.Context, cdcTotals **stats.CDCTotalsReporter) (bool, error) {
 	if !status.SnapshotExportIsComplete() {
 		return false, nil
 	}
@@ -658,8 +656,12 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 				utils.ErrExit("failed to update migration status record: %w", err)
 			}
 			sendChangesExportStartedEvent()
-			if err := startLiveExportCDCCounts(); err != nil {
-				return false, err
+			if controlPlane.WantsCDCEventCounts() {
+				read, err := exportCDCTotals()
+				if err != nil {
+					return false, err
+				}
+				*cdcTotals = stats.StartCDCTotalsReporter("EXPORT CHANGES", migrationUUID, read, controlPlane.UpdateCDCEventCounts, cdcTotalsReportInterval)
 			}
 		}
 
@@ -670,39 +672,6 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 		}
 	}
 	return true, nil
-}
-
-// Sent each time a live source export starts streaming, a resume included, so a
-// resume restores data.changes_export_started if the first run's write was lost.
-func sendChangesExportStartedEvent() {
-	event := cp.ChangesExportStartedEvent{}
-	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
-	controlPlane.ChangesExportStarted(&event)
-}
-
-// Sent when a resumed export finds cutover to target already processed, which
-// repairs a first write that was lost. Normally data.changes_exported is
-// written by sendCutoverExportProcessingStartedEvent.
-func sendChangesExportCompletedEvent() {
-	event := cp.ChangesExportCompletedEvent{}
-	initBaseSourceEvent(&event.BaseEvent, "EXPORT CHANGES")
-	controlPlane.ChangesExportCompleted(&event)
-}
-
-// Sent when the source exporter detects cutover to target, and again on a
-// resume that finds it detected but not processed.
-func sendCutoverExportProcessingStartedEvent() {
-	event := cp.CutoverExportProcessingStartedEvent{}
-	initBaseSourceEvent(&event.BaseEvent, "EXPORT CUTOVER")
-	controlPlane.CutoverExportProcessingStarted(&event)
-}
-
-// Sent after the source exporter marks cutover to target processed, and again
-// when a resumed export finds it already processed.
-func sendCutoverExportProcessedEvent() {
-	event := cp.CutoverExportProcessedEvent{}
-	initBaseSourceEvent(&event.BaseEvent, "EXPORT CUTOVER")
-	controlPlane.CutoverExportProcessed(&event)
 }
 
 func isTargetDBExporter(exporterRole string) bool {
