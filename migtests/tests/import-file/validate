@@ -105,7 +105,7 @@ TABLE_NAME_DATA_MAP = {
 	"foo3": FOO3_DATA
 }
 
-if os.getenv("RUN_AWS_IMPORT_DATA_FILE_CASES") != "false":
+if os.getenv("RUN_CLOUD_IMPORT_DATA_FILE_CASES") != "false":
 	EXPECTED.update({
 		"s3_text": 3,
 		"s3_csv": 3,
@@ -122,7 +122,7 @@ if os.getenv("RUN_AWS_IMPORT_DATA_FILE_CASES") != "false":
 		"s3_csv_with_header": S3_CSV_WITH_HEADER_DATA
 	})
 
-if os.getenv("DOCKERISED_INSTALLATION") != "true":
+if os.getenv("DOCKERISED_INSTALLATION") != "true" and os.getenv("RUN_CLOUD_IMPORT_DATA_FILE_CASES") != "false":
 	EXPECTED.update({
 		"gcs_text": 3,
 		"gcs_csv": 3,
