@@ -236,9 +236,9 @@ func (s *scenario) rowCount(eventType, table, status string, total, done int64) 
 		TotalRowCount: total, CompletedRowCount: done}
 }
 
-func (s *scenario) cdcCounts(eventType, table string, inserts, updates, deletes int64, final bool) *cp.UpdateCDCEventCountsEvent {
+func (s *scenario) cdcCounts(eventType, table string, inserts, updates, deletes int64) *cp.UpdateCDCEventCountsEvent {
 	return &cp.UpdateCDCEventCountsEvent{BaseEvent: s.base(eventType), TableName: table,
-		Inserts: inserts, Updates: updates, Deletes: deletes, Final: final}
+		Inserts: inserts, Updates: updates, Deletes: deletes}
 }
 
 // ---- observed state ----
@@ -634,16 +634,14 @@ func scLiveMigration(t *testing.T, db *sql.DB) {
 		c.ArchiveChangesStarted(&cp.ArchiveChangesStartedEvent{BaseEvent: s.base("ARCHIVE CHANGES")})
 	})
 
-	// Streaming ticks. The first counts per table are written; a changed count
-	// within CDC_COUNTS_MIN_INTERVAL of that write is skipped, or replaces the
-	// first counts if they are not written yet. Either way only the final
-	// counts below decide the end state.
+	// Streaming ticks. Each call writes its totals at once; the final totals
+	// below overwrite them.
 	export.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		s.cdcCounts("EXPORT CHANGES", "orders", 3, 1, 0, false),
-		s.cdcCounts("EXPORT CHANGES", "customers", 1, 0, 0, false),
+		s.cdcCounts("EXPORT CHANGES", "orders", 3, 1, 0),
+		s.cdcCounts("EXPORT CHANGES", "customers", 1, 0, 0),
 	})
-	export.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{s.cdcCounts("EXPORT CHANGES", "orders", 4, 2, 0, false)})
-	importData.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{s.cdcCounts("IMPORT CHANGES", "orders", 2, 1, 0, false)})
+	export.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{s.cdcCounts("EXPORT CHANGES", "orders", 4, 2, 0)})
+	importData.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{s.cdcCounts("IMPORT CHANGES", "orders", 2, 1, 0)})
 
 	initiate := s.start(cutover, cp.STEP_INITIATE_CUTOVER)
 	initiate.emit(1, func(c cp.ControlPlane) {
@@ -655,8 +653,8 @@ func scLiveMigration(t *testing.T, db *sql.DB) {
 	initiate.succeed()
 
 	export.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		s.cdcCounts("EXPORT CHANGES", "orders", 5, 2, 1, true),
-		s.cdcCounts("EXPORT CHANGES", "customers", 2, 0, 1, true),
+		s.cdcCounts("EXPORT CHANGES", "orders", 5, 2, 1),
+		s.cdcCounts("EXPORT CHANGES", "customers", 2, 0, 1),
 	})
 	export.emit(2, func(c cp.ControlPlane) {
 		c.CutoverExportProcessingStarted(&cp.CutoverExportProcessingStartedEvent{BaseEvent: s.base("EXPORT CUTOVER")})
@@ -667,8 +665,8 @@ func scLiveMigration(t *testing.T, db *sql.DB) {
 	export.succeed()
 
 	importData.cp.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		s.cdcCounts("IMPORT CHANGES", "orders", 5, 2, 1, true),
-		s.cdcCounts("IMPORT CHANGES", "customers", 2, 0, 1, true),
+		s.cdcCounts("IMPORT CHANGES", "orders", 5, 2, 1),
+		s.cdcCounts("IMPORT CHANGES", "customers", 2, 0, 1),
 	})
 	importData.emit(2, func(c cp.ControlPlane) {
 		c.CutoverImportProcessingStarted(&cp.CutoverImportProcessingStartedEvent{BaseEvent: s.base("IMPORT CUTOVER")})
@@ -1177,7 +1175,7 @@ func scNoStepExecutionHeld(t *testing.T, db *sql.DB) {
 	})
 	controlPlane.ReportCDCResources(&cp.CDCResourcesEvent{BaseEvent: s.base("CDC RESOURCES"),
 		ReplicationSlot: "voyager_slot_1", Publication: "voyager_dbz_publication_1"})
-	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{s.cdcCounts("EXPORT CHANGES", "orders", 1, 0, 0, true)})
+	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{s.cdcCounts("EXPORT CHANGES", "orders", 1, 0, 0)})
 	controlPlane.SnapshotExportCompleted(&cp.SnapshotExportCompletedEvent{BaseEvent: s.base("EXPORT DATA")})
 	controlPlane.Finalize()
 	require.NoError(t, controlPlane.CloseStep(nil))
