@@ -124,6 +124,10 @@ func exportDataCommandPreRun(cmd *cobra.Command, args []string) {
 	if err := validateSchemaSnapshotCaptureInterval(cmd); err != nil {
 		utils.ErrExit("failed to validate export flags: %w", err)
 	}
+	exportDataChecksToSkip, err = parseExportDataChecksToSkip(skipGuardrailChecks)
+	if err != nil {
+		utils.ErrExit("failed to validate export flags: %w", err)
+	}
 	markFlagsRequired(cmd)
 	if changeStreamingIsEnabled(exportType) {
 		useDebezium = true
@@ -783,7 +787,7 @@ func exportData() (failure error) {
 	}
 
 	// finalizing table list and column list to be exported based on the datatypes supported by the source DB
-	finalTableList, tablesColumnList := finalizeTableAndColumnList(finalTableList, partitionsToRootTableMap)
+	finalTableList, tablesColumnList := finalizeTableAndColumnList(finalTableList, partitionsToRootTableMap, exportDataChecksToSkip)
 	handleEmptyTableListForExport(finalTableList)
 
 	// Persist source STORED generated columns so import data to target can decide the CDC
@@ -983,6 +987,22 @@ func exportData() (failure error) {
 		}
 		return nil
 	}
+}
+
+var skipGuardrailChecks string
+var exportDataChecksToSkip []string
+
+const exportDataCheckDeferrableConstraints = "deferrable_constraints"
+
+var exportDataSkippableChecks = []string{exportDataCheckDeferrableConstraints}
+
+func parseExportDataChecksToSkip(raw string) ([]string, error) {
+	names := utils.CsvStringToSlice(raw)
+	if unknown := lo.Without(names, exportDataSkippableChecks...); len(unknown) > 0 {
+		return nil, goerrors.Errorf("unknown --skip-guardrail-checks value(s) %v; supported: %s",
+			unknown, strings.Join(exportDataSkippableChecks, ", "))
+	}
+	return names, nil
 }
 
 func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.CancelFunc, finalTableList []sqlname.NameTuple, tablesColumnList *utils.StructMap[sqlname.NameTuple, []string],
@@ -2344,9 +2364,9 @@ func generateGlobalExportImportArguments() []string {
 // partitionsToRootTableMap is passed in (rather than read from MSR) so that the partition-aware
 // non-PK check in reportUnsupportedTablesForLiveMigration also works on the first export run,
 // before the rename map is persisted to MSR.
-func finalizeTableAndColumnList(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string) ([]sqlname.NameTuple, *utils.StructMap[sqlname.NameTuple, []string]) {
+func finalizeTableAndColumnList(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string, checksToSkip []string) ([]sqlname.NameTuple, *utils.StructMap[sqlname.NameTuple, []string]) {
 	reportUnsupportedTablesForLiveMigration(finalTableList, partitionsToRootTableMap)
-	reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList, partitionsToRootTableMap)
+	reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList, partitionsToRootTableMap, checksToSkip)
 	err := checkTablesInvolvedInInheritance(finalTableList)
 	if err != nil {
 		utils.ErrExit("%s", err)
@@ -2424,8 +2444,13 @@ func checkTablesInvolvedInInheritance(finalTableList []sqlname.NameTuple) error 
 // boundaries, so source transactions that rely on deferring unique and primary key constraint checks (for
 // example, swapping unique values between two rows) can fail with unique and primary key constraint violations
 // on the target, blocking the streaming phase.
-func reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string) {
+func reportTablesWithUniqueAndPKDeferrableConstraintsForLiveMigration(finalTableList []sqlname.NameTuple, partitionsToRootTableMap map[string]string, checksToSkip []string) {
 	if !changeStreamingIsEnabled(exportType) {
+		return
+	}
+	if lo.Contains(checksToSkip, exportDataCheckDeferrableConstraints) {
+		utils.PrintAndLogfWarning("Skipping the DEFERRABLE UNIQUE and PRIMARY KEY constraints check (--skip-guardrail-checks includes %s). "+
+			"This is unsafe: if the application relies on deferring these checks, streaming changes can fail on the target with unique constraint violations.", exportDataCheckDeferrableConstraints)
 		return
 	}
 	tablesWithDeferrableUKAndPK, err := source.DB().GetTablesHavingUniqueAndPKDeferrableConstraint(finalTableList)

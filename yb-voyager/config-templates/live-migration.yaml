@@ -377,6 +377,13 @@ export-data-from-source:
   ### Column names are matched ignoring case; if the table has columns differing only in case, write the column's exact case. Double-quote case-sensitive table names.
   # exclude-column-list: 'public.orders:note,Meta;"Sales":geom'
 
+  ### Comma-separated list of export data guardrail checks to skip. Supported: deferrable_constraints
+  ### Skipping a check is unsafe and should be used with caution: it can lead to migration failures or data issues.
+  ### deferrable_constraints: by default, export data fails if a table has a DEFERRABLE UNIQUE or PRIMARY KEY constraint, because
+  ### change events are applied on the target with immediate constraint checking. Skip it only if the application never relies on deferring these checks.
+  ### Applies only to the current run of the command.
+  # skip-guardrail-checks: deferrable_constraints
+
   ### Number of Parallel Jobs to extract data from source database.
   ### Default - 4
   parallel-jobs: 4    

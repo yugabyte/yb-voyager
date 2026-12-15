@@ -19,9 +19,11 @@ package testlivemigration
 
 import (
 	"context"
+	"database/sql"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	testutils "github.com/yugabyte/yb-voyager/yb-voyager/test/utils"
 )
@@ -138,4 +140,139 @@ FROM generate_series(1, 5);`,
 	// the still-running export data command).
 	err = lm.EndMigration(nil, false)
 	testutils.FatalIfError(t, err, "failed to end migration")
+}
+
+// TestLiveMigrationSkipDeferrableConstraintsGuardrail verifies that
+// --skip-guardrail-checks deferrable_constraints lets a live migration run for a table
+// whose UNIQUE constraint is DEFERRABLE on the source, and that the data matches after cutover.
+//
+// The source constraint is DEFERRABLE INITIALLY DEFERRED and the target table has no unique
+// constraint on that column, as when the constraint is left out of the target schema. The
+// source delta swaps and rotates unique values inside transactions, which only commit on the
+// source because the check is deferred. Voyager applies these as separate updates on the
+// target; with no unique index there, they must apply without error and end in the same state.
+//
+// Flow: export data without the flag fails with the guardrail error -> export data with the
+// flag -> import data -> snapshot -> stream swaps -> cutover -> validate source vs target.
+func TestLiveMigrationSkipDeferrableConstraintsGuardrail(t *testing.T) {
+	t.Parallel()
+	lm := NewLiveMigrationTest(t, &TestConfig{
+		SourceDB: ContainerConfig{
+			Type:         "postgresql",
+			ForLive:      true,
+			DatabaseName: "test_skip_deferrable_guardrail",
+		},
+		TargetDB: ContainerConfig{
+			Type:         "yugabytedb",
+			DatabaseName: "test_skip_deferrable_guardrail",
+		},
+		SchemaNames: []string{"test_schema"},
+		SchemaSQL: []string{
+			`CREATE SCHEMA IF NOT EXISTS test_schema;
+			CREATE TABLE test_schema.swap_codes (
+				id INT PRIMARY KEY,
+				code INT NOT NULL,
+				name TEXT
+			);`,
+		},
+		SourceSetupSchemaSQL: []string{
+			`ALTER TABLE test_schema.swap_codes ADD CONSTRAINT swap_codes_code_key UNIQUE (code) DEFERRABLE INITIALLY DEFERRED;`,
+			`ALTER TABLE test_schema.swap_codes REPLICA IDENTITY FULL;`,
+		},
+		InitialDataSQL: []string{
+			`INSERT INTO test_schema.swap_codes (id, code, name)
+SELECT i, i, 'row_' || i FROM generate_series(1, 10) AS i;`,
+		},
+		SourceDeltaSQL: []string{
+			`INSERT INTO test_schema.swap_codes (id, code, name)
+SELECT i, i, 'row_' || i FROM generate_series(11, 15) AS i;`,
+			// Swap codes of ids 1 and 2: the first update duplicates code 2 until the second runs.
+			`BEGIN;
+UPDATE test_schema.swap_codes SET code = 2 WHERE id = 1;
+UPDATE test_schema.swap_codes SET code = 1 WHERE id = 2;
+COMMIT;`,
+			`BEGIN;
+UPDATE test_schema.swap_codes SET code = 4 WHERE id = 3;
+UPDATE test_schema.swap_codes SET code = 3 WHERE id = 4;
+COMMIT;`,
+			// Rotate codes of ids 5, 6, 7 -> 6, 7, 5.
+			`BEGIN;
+UPDATE test_schema.swap_codes SET code = 6 WHERE id = 5;
+UPDATE test_schema.swap_codes SET code = 7 WHERE id = 6;
+UPDATE test_schema.swap_codes SET code = 5 WHERE id = 7;
+COMMIT;`,
+			`DELETE FROM test_schema.swap_codes WHERE id = 8;`,
+		},
+		CleanupSQL: []string{
+			`DROP SCHEMA IF EXISTS test_schema CASCADE;`,
+		},
+	})
+	defer lm.Cleanup()
+
+	err := lm.SetupContainers(context.Background())
+	testutils.FatalIfError(t, err, "failed to setup containers")
+
+	err = lm.SetupSchema()
+	testutils.FatalIfError(t, err, "failed to setup schema")
+
+	// Pin the scenario: deferrable UNIQUE on the source, no unique index on code on the target.
+	err = lm.WithSourceConn(func(source *sql.DB) error {
+		var deferrable, deferred bool
+		err := source.QueryRow(`SELECT condeferrable, condeferred FROM pg_constraint WHERE conname = 'swap_codes_code_key'`).Scan(&deferrable, &deferred)
+		require.NoError(t, err)
+		assert.True(t, deferrable, "source constraint must be DEFERRABLE")
+		assert.True(t, deferred, "source constraint must be INITIALLY DEFERRED")
+		return nil
+	})
+	testutils.FatalIfError(t, err, "failed to check source constraint")
+	err = lm.WithTargetConn(func(target *sql.DB) error {
+		var uniqueIndexes int
+		err := target.QueryRow(`SELECT count(*) FROM pg_index WHERE indrelid = 'test_schema.swap_codes'::regclass AND indisunique AND NOT indisprimary`).Scan(&uniqueIndexes)
+		require.NoError(t, err)
+		assert.Equal(t, 0, uniqueIndexes, "target must have no unique index other than the primary key")
+		return nil
+	})
+	testutils.FatalIfError(t, err, "failed to check target unique indexes")
+
+	err = lm.StartExportData(false, nil)
+	require.Error(t, err, "export data must fail on a DEFERRABLE UNIQUE constraint without the skip flag")
+	assert.Contains(t, lm.GetExportCommandStderr(),
+		"The following tables have UNIQUE and PRIMARY KEY constraints that are DEFERRABLE: test_schema.swap_codes")
+
+	err = lm.StartExportData(true, map[string]string{"--skip-guardrail-checks": "deferrable_constraints"})
+	testutils.FatalIfError(t, err, "failed to start export data")
+
+	err = lm.StartImportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start import data")
+
+	err = lm.WaitForSnapshotComplete(map[string]int64{
+		`"test_schema"."swap_codes"`: 10,
+	}, 60)
+	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
+
+	err = lm.ValidateDataConsistency([]string{`"test_schema"."swap_codes"`}, "id")
+	testutils.FatalIfError(t, err, "failed to validate snapshot data consistency")
+
+	err = lm.ExecuteSourceDelta()
+	testutils.FatalIfError(t, err, "failed to execute source delta")
+
+	err = lm.WaitForForwardStreamingComplete(map[string]ChangesCount{
+		`"test_schema"."swap_codes"`: {
+			Inserts: 5,
+			Updates: 7,
+			Deletes: 1,
+		},
+	}, 90, 1)
+	testutils.FatalIfError(t, err, "failed to wait for forward streaming complete")
+
+	err = lm.InitiateCutoverToTarget(false, nil)
+	testutils.FatalIfError(t, err, "failed to initiate cutover")
+
+	err = lm.WaitForCutoverComplete(0, 90)
+	testutils.FatalIfError(t, err, "failed to wait for cutover complete")
+
+	err = lm.ValidateDataConsistency([]string{`"test_schema"."swap_codes"`}, "id")
+	testutils.FatalIfError(t, err, "failed to validate data consistency after cutover")
+
+	testutils.FatalIfError(t, err, "failed to validate swapped codes on target")
 }
