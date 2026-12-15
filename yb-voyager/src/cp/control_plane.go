@@ -356,8 +356,6 @@ type UpdateCDCEventCountsEvent struct {
 	Inserts   int64
 	Updates   int64
 	Deletes   int64
-	// Streaming stopped: record it whatever the throttle says.
-	Final bool
 }
 
 // The CDC resources a live source export created on the source database.

@@ -184,30 +184,29 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 	})
 	flush()
 
-	cdcCountsEvent := func(id uuid.UUID, eventType, table string, inserts, updates, deletes int64, final bool) *cp.UpdateCDCEventCountsEvent {
+	cdcCountsEvent := func(id uuid.UUID, eventType, table string, inserts, updates, deletes int64) *cp.UpdateCDCEventCountsEvent {
 		return &cp.UpdateCDCEventCountsEvent{
 			BaseEvent: cp.BaseEvent{EventType: eventType, MigrationUUID: id, SchemaNames: []string{"public"}},
-			TableName: table, Inserts: inserts, Updates: updates, Deletes: deletes, Final: final,
+			TableName: table, Inserts: inserts, Updates: updates, Deletes: deletes,
 		}
 	}
 	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		cdcCountsEvent(migrationUUID, "EXPORT CHANGES", "orders", 7, 3, 1, false),
+		cdcCountsEvent(migrationUUID, "EXPORT CHANGES", "orders", 7, 3, 1),
 	})
 	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 4, 2, 0, false),
+		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 4, 2, 0),
 	})
-	flush()
-	// within the throttle interval: only the final update is written
+	// each call writes synchronously: the later totals replace the earlier ones
 	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 5, 2, 0, false),
+		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 5, 2, 0),
 	})
 	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 6, 2, 1, true),
+		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 6, 2, 1),
 	})
 	// a changes-only migration has no snapshot row yet
 	changesOnlyUUID := uuid.New()
 	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		cdcCountsEvent(changesOnlyUUID, "EXPORT CHANGES", `o'brien`, 2, 0, 0, false),
+		cdcCountsEvent(changesOnlyUUID, "EXPORT CHANGES", `o'brien`, 2, 0, 0),
 	})
 	flush()
 
@@ -245,7 +244,7 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			BaseEvent: rejected("EXPORT SCHEMA"), TableName: "bad_event_type", Status: "IN PROGRESS"}},
 	})
 	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
-		cdcCountsEvent(rejectedUUID, "EXPORT DATA", "bad_cdc_event_type", 1, 0, 0, false),
+		cdcCountsEvent(rejectedUUID, "EXPORT DATA", "bad_cdc_event_type", 1, 0, 0),
 	})
 	flush()
 
@@ -689,11 +688,6 @@ func TestYugabyteDBStructs(t *testing.T) {
 		connMutex               sync.Mutex
 		connPool                *pgxpool.Pool
 		lastRowCountUpdate      map[string]time.Time
-		pendingCDCCounts        map[string]TableCDCCounts
-		lastCDCCounts           map[string]sentCDCCounts
-		cdcCountsWake           chan struct{}
-		cdcCountsWriteMu        sync.Mutex
-		writeCDCCounts          func([]TableCDCCounts) error
 		claimingEnv             stepClaimingEnv
 		heartbeatInterval       time.Duration
 		stepExecutionMu         sync.Mutex
