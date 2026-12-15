@@ -187,15 +187,6 @@ func handleCutoverAlreadyProcessedForExportData() {
 	startFurtherCommandsAfterCurrentExportData()
 }
 
-// The previous run processed cutover but its done entries may not have been
-// written. Re-send them before exiting. Finalize waits for them, since ErrExit
-// exits without sending queued events.
-func resendCutoverExportDoneEntries() {
-	sendChangesExportCompletedEvent()
-	sendCutoverExportProcessedEvent()
-	controlPlane.Finalize()
-}
-
 func startFurtherCommandsAfterCurrentExportData() {
 	//Fallback import data to source command after export data from source
 	startFallBackSetupIfRequired()
@@ -1033,14 +1024,6 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	sendCutoverExportProcessingStartedIfLiveSourceExport()
 	injectAfterCompletingDebezium()
 	return nil
-}
-
-// The detected flag is also set when a snapshot-only Debezium export ends, so
-// this is limited to a live export.
-func sendCutoverExportProcessingStartedIfLiveSourceExport() {
-	if exporterRole == SOURCE_DB_EXPORTER_ROLE && changeStreamingIsEnabled(exportType) {
-		sendCutoverExportProcessingStartedEvent()
-	}
 }
 
 func updateCutoverDetectedFlag(exporterRole string) error {
