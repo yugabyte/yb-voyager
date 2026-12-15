@@ -242,7 +242,7 @@ main() {
 
 	compare_status_reports "test_delimiter_backspace_text.json"
 
-	if [ "${RUN_AWS_IMPORT_DATA_FILE_CASES}" != "false" ]; then
+	if [ "${RUN_CLOUD_IMPORT_DATA_FILE_CASES}" != "false" ]; then
 
 		# Test import from s3 (text file)
 		step "Import data file from S3 (text): text_test.text -> s3_text"
@@ -333,7 +333,7 @@ main() {
 	compare_status_reports "multipath_foo.json"
 	
 
-	if [ "${DOCKERISED_INSTALLATION}" != true ] ; then
+	if [ "${DOCKERISED_INSTALLATION}" != true ] && [ "${RUN_CLOUD_IMPORT_DATA_FILE_CASES}" != "false" ] ; then
 
 		# Test import from GCS buckets (text file)
 		step "Import data file from GCS (text): text_test.text -> gcs_text"
