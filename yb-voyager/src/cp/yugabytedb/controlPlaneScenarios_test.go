@@ -715,8 +715,8 @@ func scLiveMigration(t *testing.T, db *sql.DB) {
 		s.documents("cdc_resources"))
 }
 
-// Re-runs of the live export: a resume re-sends its started entries, a re-sent
-// cutover detection unsets the processed entry until it is processed again,
+// Re-runs of the live export: a resume re-sends its started entries, a run
+// killed after detecting cutover re-sends the detection and then processes it,
 // and a run that finds cutover processed re-sends only the done entries.
 func scResumedExport(t *testing.T, db *sql.DB) {
 	s := newScenario(t, db)
@@ -746,13 +746,13 @@ func scResumedExport(t *testing.T, db *sql.DB) {
 	second.emit(1, changesStarted)
 	assert.Equal(t, second.on("data.changes_export_started"), s.current()["data.changes_export_started"])
 	second.emit(2, processingStarted)
-	second.emit(1, processed)
-	second.fail(errors.New("killed after processing cutover"))
+	second.fail(errors.New("killed while processing cutover"))
 
-	// A re-sent detection unsets export_processed; processing sets it again.
+	// Cutover detected but not processed: the detection is re-sent, with
+	// nothing to unset, then processed.
 	third := s.start(op, cp.STEP_EXPORT_DATA_FROM_SOURCE)
-	third.emit(3, processingStarted)
-	assert.Equal(t, third.off("cutover.export_processed"), s.current()["cutover.export_processed"])
+	third.emit(2, processingStarted)
+	assert.NotContains(t, s.current(), "cutover.export_processed")
 	third.emit(1, processed)
 	third.succeed()
 	settled := s.current()
@@ -772,8 +772,7 @@ func scResumedExport(t *testing.T, db *sql.DB) {
 		[]scEntry{first.on("data.changes_export_started")},
 		[]scEntry{second.on("data.changes_export_started")},
 		[]scEntry{second.on("cutover.export_processing_started"), second.on("data.changes_exported")},
-		[]scEntry{second.on("cutover.export_processed")},
-		[]scEntry{third.on("cutover.export_processing_started"), third.on("data.changes_exported"), third.off("cutover.export_processed")},
+		[]scEntry{third.on("cutover.export_processing_started"), third.on("data.changes_exported")},
 		[]scEntry{third.on("cutover.export_processed")},
 		[]scEntry{fourth.on("data.changes_exported")},
 		[]scEntry{fourth.on("cutover.export_processed")},
@@ -789,7 +788,7 @@ func scResumedExport(t *testing.T, db *sql.DB) {
 	assert.Equal(t, map[string]bool{"data.snapshot_export_started": true, "data.snapshot_exported": true,
 		"data.changes_export_started": true, "data.changes_exported": true,
 		"cutover.export_processing_started": true, "cutover.export_processed": true}, values(s.current()))
-	assert.Equal(t, []scAttempt{first.failed("debezium exited"), second.failed("killed after processing cutover"),
+	assert.Equal(t, []scAttempt{first.failed("debezium exited"), second.failed("killed while processing cutover"),
 		third.succeeded(), fourth.failed("cutover already processed")}, s.attempts())
 }
 
@@ -855,8 +854,8 @@ func scResumedImport(t *testing.T, db *sql.DB) {
 	}, s.progress())
 }
 
-// The import side of cutover re-runs: a re-sent detection unsets
-// import_processed until it is processed again, and a run that finds cutover
+// The import side of cutover re-runs: a run killed after detecting cutover
+// re-sends the detection and then processes it, and a run that finds cutover
 // processed re-sends only the done entries.
 func scResumedImportCutover(t *testing.T, db *sql.DB) {
 	s := newScenario(t, db)
@@ -873,12 +872,11 @@ func scResumedImportCutover(t *testing.T, db *sql.DB) {
 		c.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: s.base("IMPORT CHANGES")})
 	})
 	first.emit(2, processingStarted)
-	first.emit(1, processed)
-	first.fail(errors.New("killed while waiting for the exporter"))
+	first.fail(errors.New("killed during post-cutover processing"))
 
 	second := s.start(op, cp.STEP_IMPORT_DATA_TO_TARGET)
-	second.emit(3, processingStarted)
-	assert.Equal(t, second.off("cutover.import_processed"), s.current()["cutover.import_processed"])
+	second.emit(2, processingStarted)
+	assert.NotContains(t, s.current(), "cutover.import_processed")
 	second.emit(1, processed)
 	second.succeed()
 
@@ -892,15 +890,14 @@ func scResumedImportCutover(t *testing.T, db *sql.DB) {
 	s.assertLog(
 		[]scEntry{first.on("data.changes_import_started")},
 		[]scEntry{first.on("cutover.import_processing_started"), first.on("data.changes_imported")},
-		[]scEntry{first.on("cutover.import_processed")},
-		[]scEntry{second.on("cutover.import_processing_started"), second.on("data.changes_imported"), second.off("cutover.import_processed")},
+		[]scEntry{second.on("cutover.import_processing_started"), second.on("data.changes_imported")},
 		[]scEntry{second.on("cutover.import_processed")},
 		[]scEntry{third.on("data.changes_imported")},
 		[]scEntry{third.on("cutover.import_processed")},
 	)
 	assert.Equal(t, currentOf(first.on("data.changes_import_started"), second.on("cutover.import_processing_started"),
 		third.on("data.changes_imported"), third.on("cutover.import_processed")), s.current())
-	assert.Equal(t, []scAttempt{first.failed("killed while waiting for the exporter"), second.succeeded(),
+	assert.Equal(t, []scAttempt{first.failed("killed during post-cutover processing"), second.succeeded(),
 		third.failed("cutover already processed")}, s.attempts())
 }
 
