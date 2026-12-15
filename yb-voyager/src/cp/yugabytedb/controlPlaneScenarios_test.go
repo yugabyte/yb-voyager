@@ -89,7 +89,19 @@ func TestControlPlaneScenarios(t *testing.T) {
 	t.Run("resumed live import cutover", func(t *testing.T) { scResumedImportCutover(t, db) })
 	t.Run("child process joins the parent's step execution", func(t *testing.T) { scChildJoinsParent(t, db) })
 	t.Run("done entry that cannot be written fails the step", func(t *testing.T) { scDoneWriteFails(t, db) })
-	t.Run("cutover statement that cannot be written fails the step", func(t *testing.T) { scCutoverWriteFails(t, db) })
+	for _, side := range []func(*scenario) scCutoverSide{scExportCutover, scImportCutover} {
+		name := side(nil).name
+		t.Run(name+" re-run after it processed cutover, before the other side has", func(t *testing.T) {
+			scRerunAfterOwnSideProcessedCutover(t, db, side)
+		})
+		t.Run(name+" cutover statement that cannot be written fails the step", func(t *testing.T) {
+			scCutoverWriteFails(t, db, side)
+		})
+		t.Run(name+" cutover processed entry that cannot be written fails the step", func(t *testing.T) {
+			scCutoverProcessedWriteFails(t, db, side)
+		})
+	}
+	t.Run("step execution stopped by the controller, then claimed again", func(t *testing.T) { scStoppedThenClaimedAgain(t, db) })
 	t.Run("command error fails the step", func(t *testing.T) { scCommandError(t, db) })
 	t.Run("no step execution held: writes refused", func(t *testing.T) { scNoStepExecutionHeld(t, db) })
 	t.Run("second claim of a running step fails", func(t *testing.T) { scSecondClaim(t, db) })
@@ -716,7 +728,7 @@ func scLiveMigration(t *testing.T, db *sql.DB) {
 }
 
 // Re-runs of the live export: a resume re-sends its started entries, a run
-// killed after detecting cutover re-sends the detection and then processes it,
+// that failed after detecting cutover re-sends the detection and then processes it,
 // and a run that finds cutover processed re-sends only the done entries.
 func scResumedExport(t *testing.T, db *sql.DB) {
 	s := newScenario(t, db)
@@ -738,21 +750,29 @@ func scResumedExport(t *testing.T, db *sql.DB) {
 	first.emit(1, func(c cp.ControlPlane) {
 		c.SnapshotExportCompleted(&cp.SnapshotExportCompletedEvent{BaseEvent: s.base("EXPORT DATA")})
 	})
+	cdcResources := func(c cp.ControlPlane) {
+		c.ReportCDCResources(&cp.CDCResourcesEvent{BaseEvent: s.base("CDC RESOURCES"),
+			ReplicationSlot: "voyager_slot_1", Publication: "voyager_dbz_publication_1"})
+	}
+	cdcResources(first.cp)
+	s.waitFor("cdc_resources", func() bool { return s.count("metadata") == 1 })
 	first.emit(1, changesStarted)
 	first.fail(errors.New("debezium exited"))
 
-	// Resume: already streaming, so changes_export_started is re-sent and stays true.
+	// Resume: already streaming, so changes_export_started is re-sent and stays
+	// true, and the slot and publication are reported again.
 	second := s.start(op, cp.STEP_EXPORT_DATA_FROM_SOURCE)
+	cdcResources(second.cp)
+	s.waitFor("cdc_resources of the resume", func() bool { return s.count("metadata") == 2 })
 	second.emit(1, changesStarted)
 	assert.Equal(t, second.on("data.changes_export_started"), s.current()["data.changes_export_started"])
 	second.emit(2, processingStarted)
-	second.fail(errors.New("killed while processing cutover"))
+	second.fail(errors.New("processing cutover failed"))
 
-	// Cutover detected but not processed: the detection is re-sent, with
-	// nothing to unset, then processed.
+	// Cutover detected but not processed: the detection is re-sent, then
+	// processed.
 	third := s.start(op, cp.STEP_EXPORT_DATA_FROM_SOURCE)
 	third.emit(2, processingStarted)
-	assert.NotContains(t, s.current(), "cutover.export_processed")
 	third.emit(1, processed)
 	third.succeed()
 	settled := s.current()
@@ -788,8 +808,12 @@ func scResumedExport(t *testing.T, db *sql.DB) {
 	assert.Equal(t, map[string]bool{"data.snapshot_export_started": true, "data.snapshot_exported": true,
 		"data.changes_export_started": true, "data.changes_exported": true,
 		"cutover.export_processing_started": true, "cutover.export_processed": true}, values(s.current()))
-	assert.Equal(t, []scAttempt{first.failed("debezium exited"), second.failed("killed while processing cutover"),
+	assert.Equal(t, []scAttempt{first.failed("debezium exited"), second.failed("processing cutover failed"),
 		third.succeeded(), fourth.failed("cutover already processed")}, s.attempts())
+	resources := map[string]any{"source_db_type": "postgresql",
+		"replication_slot": "voyager_slot_1", "publication": "voyager_dbz_publication_1"}
+	assert.Equal(t, []scDocument{{Payload: resources, Version: "1.0", Attempt: first.attempt},
+		{Payload: resources, Version: "1.0", Attempt: second.attempt}}, s.documents("cdc_resources"))
 }
 
 // Re-runs of the live import: a --start-clean re-run's snapshot start unsets
@@ -854,7 +878,7 @@ func scResumedImport(t *testing.T, db *sql.DB) {
 	}, s.progress())
 }
 
-// The import side of cutover re-runs: a run killed after detecting cutover
+// The import side of cutover re-runs: a run that failed after detecting cutover
 // re-sends the detection and then processes it, and a run that finds cutover
 // processed re-sends only the done entries.
 func scResumedImportCutover(t *testing.T, db *sql.DB) {
@@ -872,11 +896,10 @@ func scResumedImportCutover(t *testing.T, db *sql.DB) {
 		c.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: s.base("IMPORT CHANGES")})
 	})
 	first.emit(2, processingStarted)
-	first.fail(errors.New("killed during post-cutover processing"))
+	first.fail(errors.New("post-cutover processing failed"))
 
 	second := s.start(op, cp.STEP_IMPORT_DATA_TO_TARGET)
 	second.emit(2, processingStarted)
-	assert.NotContains(t, s.current(), "cutover.import_processed")
 	second.emit(1, processed)
 	second.succeed()
 
@@ -897,7 +920,7 @@ func scResumedImportCutover(t *testing.T, db *sql.DB) {
 	)
 	assert.Equal(t, currentOf(first.on("data.changes_import_started"), second.on("cutover.import_processing_started"),
 		third.on("data.changes_imported"), third.on("cutover.import_processed")), s.current())
-	assert.Equal(t, []scAttempt{first.failed("killed during post-cutover processing"), second.succeeded(),
+	assert.Equal(t, []scAttempt{first.failed("post-cutover processing failed"), second.succeeded(),
 		third.failed("cutover already processed")}, s.attempts())
 }
 
@@ -976,24 +999,155 @@ func scDoneWriteFails(t *testing.T, db *sql.DB) {
 	assert.True(t, strings.HasPrefix(attempts[0].Error.String, scRecordingFailed), attempts[0].Error.String)
 }
 
-// The cutover detection statement is the import's done event: when it cannot
-// be written, neither of its entries is, and the step closes failed.
-func scCutoverWriteFails(t *testing.T, db *sql.DB) {
-	s := newScenario(t, db)
-	op := s.plan(cp.STEP_IMPORT_DATA_TO_TARGET)
-	importData := s.start(op, cp.STEP_IMPORT_DATA_TO_TARGET)
-	importData.emit(1, func(c cp.ControlPlane) {
-		c.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: s.base("IMPORT CHANGES")})
-	})
-	s.rejectEntry("data.changes_imported")
-	importData.cp.CutoverImportProcessingStarted(&cp.CutoverImportProcessingStartedEvent{BaseEvent: s.base("IMPORT CUTOVER")})
-	importData.succeed()
+// scCutoverSide is one side of cutover to target: the live export or the live
+// import, with its events and the entries they write.
+type scCutoverSide struct {
+	name string
+	step string
 
-	assert.Equal(t, currentOf(importData.on("data.changes_import_started")), s.current())
+	changesStarted, processingStarted, processed func(cp.ControlPlane)
+
+	changesStartedEntry, changesDoneEntry, processingStartedEntry, processedEntry string
+}
+
+func scExportCutover(s *scenario) scCutoverSide {
+	return scCutoverSide{
+		name: "export",
+		step: cp.STEP_EXPORT_DATA_FROM_SOURCE,
+		changesStarted: func(c cp.ControlPlane) {
+			c.ChangesExportStarted(&cp.ChangesExportStartedEvent{BaseEvent: s.base("EXPORT CHANGES")})
+		},
+		processingStarted: func(c cp.ControlPlane) {
+			c.CutoverExportProcessingStarted(&cp.CutoverExportProcessingStartedEvent{BaseEvent: s.base("EXPORT CUTOVER")})
+		},
+		processed: func(c cp.ControlPlane) {
+			c.CutoverExportProcessed(&cp.CutoverExportProcessedEvent{BaseEvent: s.base("EXPORT CUTOVER")})
+		},
+		changesStartedEntry: "data.changes_export_started", changesDoneEntry: "data.changes_exported",
+		processingStartedEntry: "cutover.export_processing_started", processedEntry: "cutover.export_processed",
+	}
+}
+
+func scImportCutover(s *scenario) scCutoverSide {
+	return scCutoverSide{
+		name: "import",
+		step: cp.STEP_IMPORT_DATA_TO_TARGET,
+		changesStarted: func(c cp.ControlPlane) {
+			c.ChangesImportStarted(&cp.ChangesImportStartedEvent{BaseEvent: s.base("IMPORT CHANGES")})
+		},
+		processingStarted: func(c cp.ControlPlane) {
+			c.CutoverImportProcessingStarted(&cp.CutoverImportProcessingStartedEvent{BaseEvent: s.base("IMPORT CUTOVER")})
+		},
+		processed: func(c cp.ControlPlane) {
+			c.CutoverImportProcessed(&cp.CutoverImportProcessedEvent{BaseEvent: s.base("IMPORT CUTOVER")})
+		},
+		changesStartedEntry: "data.changes_import_started", changesDoneEntry: "data.changes_imported",
+		processingStartedEntry: "cutover.import_processing_started", processedEntry: "cutover.import_processed",
+	}
+}
+
+// A side that processed cutover is re-run before the other side has. Cutover is
+// not complete, so the command does not exit early: it goes through detection
+// again, and the re-sent detection unsets the side's processed entry until it
+// is processed again.
+func scRerunAfterOwnSideProcessedCutover(t *testing.T, db *sql.DB, sideOf func(*scenario) scCutoverSide) {
+	s := newScenario(t, db)
+	side := sideOf(s)
+	op := s.plan(side.step)
+
+	first := s.start(op, side.step)
+	first.emit(1, side.changesStarted)
+	first.emit(2, side.processingStarted)
+	first.emit(1, side.processed)
+	first.succeed()
+
+	second := s.start(op, side.step)
+	second.emit(3, side.processingStarted)
+	assert.Equal(t, second.off(side.processedEntry), s.current()[side.processedEntry])
+	second.emit(1, side.processed)
+	second.succeed()
+
+	s.assertLog(
+		[]scEntry{first.on(side.changesStartedEntry)},
+		[]scEntry{first.on(side.processingStartedEntry), first.on(side.changesDoneEntry)},
+		[]scEntry{first.on(side.processedEntry)},
+		[]scEntry{second.on(side.processingStartedEntry), second.on(side.changesDoneEntry), second.off(side.processedEntry)},
+		[]scEntry{second.on(side.processedEntry)},
+	)
+	assert.Equal(t, currentOf(first.on(side.changesStartedEntry), second.on(side.processingStartedEntry),
+		second.on(side.changesDoneEntry), second.on(side.processedEntry)), s.current())
+	assert.Equal(t, []scAttempt{first.succeeded(), second.succeeded()}, s.attempts())
+}
+
+// The cutover detection statement carries the side's changes done entry: when
+// it cannot be written, neither of its entries is, and the step closes failed.
+func scCutoverWriteFails(t *testing.T, db *sql.DB, sideOf func(*scenario) scCutoverSide) {
+	s := newScenario(t, db)
+	side := sideOf(s)
+	op := s.plan(side.step)
+	command := s.start(op, side.step)
+	command.emit(1, side.changesStarted)
+	s.rejectEntry(side.changesDoneEntry)
+	side.processingStarted(command.cp)
+	command.succeed()
+
+	assert.Equal(t, currentOf(command.on(side.changesStartedEntry)), s.current())
 	attempts := s.attempts()
 	require.Len(t, attempts, 1)
 	assert.Equal(t, "failed", attempts[0].Status)
 	assert.True(t, strings.HasPrefix(attempts[0].Error.String, scRecordingFailed), attempts[0].Error.String)
+}
+
+// Cutover is processed but its processed entry cannot be written: the step
+// closes failed, so the platform does not wait on an entry that never comes.
+func scCutoverProcessedWriteFails(t *testing.T, db *sql.DB, sideOf func(*scenario) scCutoverSide) {
+	s := newScenario(t, db)
+	side := sideOf(s)
+	op := s.plan(side.step)
+	command := s.start(op, side.step)
+	command.emit(1, side.changesStarted)
+	command.emit(2, side.processingStarted)
+	s.rejectEntry(side.processedEntry)
+	side.processed(command.cp)
+	command.succeed()
+
+	assert.Equal(t, currentOf(command.on(side.changesStartedEntry), command.on(side.processingStartedEntry),
+		command.on(side.changesDoneEntry)), s.current())
+	attempts := s.attempts()
+	require.Len(t, attempts, 1)
+	assert.Equal(t, "failed", attempts[0].Status)
+	assert.True(t, strings.HasPrefix(attempts[0].Error.String, scRecordingFailed), attempts[0].Error.String)
+}
+
+// The controller stops a running step execution (a cancel). The command's own
+// close then changes nothing and reports it, and a new run claims the step as
+// a new attempt.
+func scStoppedThenClaimedAgain(t *testing.T, db *sql.DB) {
+	s := newScenario(t, db)
+	op := s.plan(cp.STEP_IMPORT_SCHEMA)
+	first := s.start(op, cp.STEP_IMPORT_SCHEMA)
+	first.emit(1, func(c cp.ControlPlane) {
+		c.ImportSchemaStarted(&cp.ImportSchemaStartedEvent{BaseEvent: s.base("IMPORT SCHEMA")})
+	})
+	_, err := db.Exec(`UPDATE voyager_core.step_execution SET status = 'stopped', finished_at = now() WHERE id = $1`, first.attempt)
+	require.NoError(t, err)
+	assert.ErrorContains(t, first.cp.CloseStep(errors.New("control plane step lost")), "it is no longer running")
+
+	second := s.start(op, cp.STEP_IMPORT_SCHEMA)
+	second.emit(1, func(c cp.ControlPlane) {
+		c.ImportSchemaStarted(&cp.ImportSchemaStartedEvent{BaseEvent: s.base("IMPORT SCHEMA")})
+	})
+	second.emit(1, func(c cp.ControlPlane) {
+		c.ImportSchemaCompleted(&cp.ImportSchemaCompletedEvent{BaseEvent: s.base("IMPORT SCHEMA")})
+	})
+	second.succeed()
+
+	s.assertLog(
+		[]scEntry{first.on("schema.import_started")},
+		[]scEntry{second.on("schema.import_started")},
+		[]scEntry{second.on("schema.imported")},
+	)
+	assert.Equal(t, []scAttempt{{ID: first.attempt, Step: cp.STEP_IMPORT_SCHEMA, Status: "stopped"}, second.succeeded()}, s.attempts())
 }
 
 // A failed command sends no done event, and its exit handler closes the step
