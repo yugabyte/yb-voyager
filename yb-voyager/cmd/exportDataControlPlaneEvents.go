@@ -66,3 +66,12 @@ func sendCutoverExportProcessedEvent() {
 	initBaseSourceEvent(&event.BaseEvent, "EXPORT CUTOVER")
 	controlPlane.CutoverExportProcessed(&event)
 }
+
+func reportCDCResources(role, dbType, slot, publication string) {
+	if role != SOURCE_DB_EXPORTER_ROLE || dbType != POSTGRESQL {
+		return
+	}
+	event := cp.CDCResourcesEvent{ReplicationSlot: slot, Publication: publication}
+	initBaseSourceEvent(&event.BaseEvent, "CDC RESOURCES")
+	controlPlane.ReportCDCResources(&event)
+}
