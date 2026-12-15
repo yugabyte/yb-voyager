@@ -159,12 +159,11 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 	}
 
 	// After InitLiveMigrationState, which resets the per-table stats on --start-clean.
-	if importerRole == TARGET_DB_IMPORTER_ROLE {
-		cdcCounts, err := startLiveImportCDCCounts(state, tableNames)
-		if err != nil {
-			return fmt.Errorf("read applied CDC counts seed: %w", err)
-		}
-		defer cdcCounts.Stop()
+	if importerRole == TARGET_DB_IMPORTER_ROLE && controlPlane.WantsCDCEventCounts() {
+		cdcTotals := reporter.StartCDCTotalsReporter("IMPORT CHANGES", migrationUUID, func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+			return state.GetImportedEventsStatsForTableList(tableNames, migrationUUID)
+		}, controlPlane.UpdateCDCEventCounts, cdcTotalsReportInterval)
+		defer cdcTotals.Stop()
 	}
 
 	tablePartitionKeyMap, err := getCdcPartitioningStrategyPerTable(tableNames)
@@ -653,7 +652,6 @@ func processEvents(chanNo int, evChan chan *tgtdb.Event, lastAppliedVsn int64, d
 		}
 		conflictDetectionCache.RemoveEvents(eventBatch.Events...)
 		statsReporter.BatchImported(eventBatch.EventCounts.NumInserts, eventBatch.EventCounts.NumUpdates, eventBatch.EventCounts.NumDeletes)
-		liveImportAppliedCounts.batchApplied(eventBatch)
 		log.Debugf("processEvents from channel %v: Executed Batch of size - %d successfully in time %s",
 			chanNo, len(batch), time.Since(start).String())
 	}

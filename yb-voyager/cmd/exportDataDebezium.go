@@ -42,6 +42,7 @@ import (
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metadb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/metrics"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/namereg"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/reporter/stats"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/srcdb"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
@@ -458,11 +459,9 @@ func debeziumFailure(err error, reachedStreaming bool) error {
 func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[string]int64) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	// Started once streaming begins; sends the final counts when Debezium exits.
-	defer func() {
-		liveExportCDCCounts.Stop()
-		liveExportCDCCounts = nil
-	}()
+	// Started once streaming begins; publishes the final totals when Debezium exits.
+	var cdcTotals *stats.CDCTotalsReporter
+	defer func() { cdcTotals.Stop() }()
 	if config.SnapshotMode != "never" {
 		err := metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
 			record.SnapshotMechanism = "debezium"
@@ -503,7 +502,7 @@ func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[st
 		}
 		progressTracker.UpdateProgress(status)
 		if !snapshotComplete {
-			snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx)
+			snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx, &cdcTotals)
 			if err != nil {
 				return fmt.Errorf("failed to check if snapshot is complete: %w", err)
 			}
@@ -520,7 +519,7 @@ func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[st
 		if err != nil {
 			return fmt.Errorf("failed to read export status: %w", err)
 		}
-		snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx)
+		snapshotComplete, err = checkAndHandleSnapshotComplete(config, status, progressTracker, ctx, &cdcTotals)
 		if !snapshotComplete || err != nil {
 			return fmt.Errorf("snapshot was not completed: %w", err)
 		}
@@ -591,7 +590,7 @@ func calculateStreamingProgress(ctx context.Context) {
 
 }
 
-func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStatus, progressTracker *ProgressTracker, ctx context.Context) (bool, error) {
+func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStatus, progressTracker *ProgressTracker, ctx context.Context, cdcTotals **stats.CDCTotalsReporter) (bool, error) {
 	if !status.SnapshotExportIsComplete() {
 		return false, nil
 	}
@@ -658,8 +657,12 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 				utils.ErrExit("failed to update migration status record: %w", err)
 			}
 			sendChangesExportStartedEvent()
-			if err := startLiveExportCDCCounts(); err != nil {
-				return false, err
+			if controlPlane.WantsCDCEventCounts() {
+				read, err := exportCDCTotals()
+				if err != nil {
+					return false, err
+				}
+				*cdcTotals = stats.StartCDCTotalsReporter("EXPORT CHANGES", migrationUUID, read, controlPlane.UpdateCDCEventCounts, cdcTotalsReportInterval)
 			}
 		}
 
