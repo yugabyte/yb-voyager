@@ -18,13 +18,11 @@ limitations under the License.
 package yugabytedb
 
 import (
-	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -184,49 +182,6 @@ func TestADroppedDoneEventFailsItsStep(t *testing.T) {
 	}
 }
 
-func cdcEvent(eventType, table string, inserts, updates, deletes int64, final bool) *controlPlane.UpdateCDCEventCountsEvent {
-	return &controlPlane.UpdateCDCEventCountsEvent{
-		BaseEvent: controlPlane.BaseEvent{EventType: eventType, SchemaNames: []string{"public"}},
-		TableName: table, Inserts: inserts, Updates: updates, Deletes: deletes, Final: final,
-	}
-}
-
-func TestCDCCountsDue(t *testing.T) {
-	now := time.Now()
-	sent := func(ago time.Duration, inserts int64) sentCDCCounts {
-		return sentCDCCounts{at: now.Add(-ago), inserts: inserts}
-	}
-	key := cdcCountsKey(TableCDCCounts{EventType: "EXPORT CHANGES", SchemaName: "public", TableName: "orders"})
-	for _, tc := range []struct {
-		name  string
-		last  map[string]sentCDCCounts
-		event *controlPlane.UpdateCDCEventCountsEvent
-		want  bool
-	}{
-		{"never written", map[string]sentCDCCounts{}, cdcEvent("EXPORT CHANGES", "orders", 0, 0, 0, false), true},
-		{"changed, interval passed", map[string]sentCDCCounts{key: sent(6*time.Second, 1)}, cdcEvent("EXPORT CHANGES", "orders", 2, 0, 0, false), true},
-		{"changed, within interval", map[string]sentCDCCounts{key: sent(2*time.Second, 1)}, cdcEvent("EXPORT CHANGES", "orders", 2, 0, 0, false), false},
-		{"unchanged, interval passed", map[string]sentCDCCounts{key: sent(time.Minute, 1)}, cdcEvent("EXPORT CHANGES", "orders", 1, 0, 0, false), false},
-		{"final, within interval and unchanged", map[string]sentCDCCounts{key: sent(time.Second, 1)}, cdcEvent("EXPORT CHANGES", "orders", 1, 0, 0, true), true},
-		{"other stream not throttled", map[string]sentCDCCounts{key: sent(time.Second, 1)}, cdcEvent("IMPORT CHANGES", "orders", 2, 0, 0, false), true},
-	} {
-		due := cdcCountsDue(tc.last, []*controlPlane.UpdateCDCEventCountsEvent{tc.event}, now)
-		assert.Equal(t, tc.want, len(due) == 1, tc.name)
-	}
-}
-
-func TestCDCCountsDueWritesATableListedTwiceOnce(t *testing.T) {
-	due := cdcCountsDue(map[string]sentCDCCounts{}, []*controlPlane.UpdateCDCEventCountsEvent{
-		cdcEvent("EXPORT CHANGES", "orders", 1, 0, 0, false),
-		cdcEvent("EXPORT CHANGES", "items", 5, 0, 0, false),
-		cdcEvent("EXPORT CHANGES", "orders", 3, 2, 1, false),
-	}, time.Now())
-	require.Len(t, due, 2)
-	assert.Equal(t, "orders", due[0].TableName)
-	assert.Equal(t, []int64{3, 2, 1}, []int64{due[0].Inserts, due[0].Updates, due[0].Deletes})
-	assert.Equal(t, "items", due[1].TableName)
-}
-
 func TestCDCCountsStatementSetsOnlyTheCDCColumns(t *testing.T) {
 	id := uuid.New()
 	cmd, args, err := cdcCountsStatement([]TableCDCCounts{
@@ -274,110 +229,6 @@ func splitColumns(list string) []string {
 func TestCDCCountsStatementRejectsAnUnknownStream(t *testing.T) {
 	_, _, err := cdcCountsStatement([]TableCDCCounts{{EventType: "EXPORT DATA", TableName: "orders"}})
 	assert.ErrorContains(t, err, `unknown CDC counts event type "EXPORT DATA"`)
-}
-
-// cdcCountsTestDB has no publisher running: tests write the pending counts
-// themselves, through writes, which records each write and returns the next
-// error from errs (nil once errs is used up).
-func cdcCountsTestDB(errs ...error) (*YugabyteDB, *[][]TableCDCCounts) {
-	var writes [][]TableCDCCounts
-	ydb := &YugabyteDB{
-		pendingCDCCounts: map[string]TableCDCCounts{},
-		lastCDCCounts:    map[string]sentCDCCounts{},
-		cdcCountsWake:    make(chan struct{}, 1),
-	}
-	ydb.writeCDCCounts = func(countsList []TableCDCCounts) error {
-		writes = append(writes, countsList)
-		if len(errs) == 0 {
-			return nil
-		}
-		err := errs[0]
-		errs = errs[1:]
-		return err
-	}
-	return ydb, &writes
-}
-
-func updateCDCCounts(ydb *YugabyteDB, inserts int64, final bool) {
-	ydb.UpdateCDCEventCounts([]*controlPlane.UpdateCDCEventCountsEvent{cdcEvent("IMPORT CHANGES", "orders", inserts, 0, 0, final)})
-}
-
-func TestUpdateCDCEventCountsCoalescesToTheNewestCounts(t *testing.T) {
-	ydb, writes := cdcCountsTestDB()
-	updateCDCCounts(ydb, 1, false)
-	// within the interval, but the table is pending, so it takes these counts
-	updateCDCCounts(ydb, 2, false)
-	assert.Len(t, ydb.cdcCountsWake, 1)
-
-	ydb.writePendingCDCCounts()
-
-	require.Len(t, *writes, 1)
-	require.Len(t, (*writes)[0], 1)
-	assert.Equal(t, int64(2), (*writes)[0][0].Inserts)
-	assert.Empty(t, ydb.pendingCDCCounts)
-	assert.Equal(t, int64(2), ydb.lastCDCCounts[cdcCountsKey((*writes)[0][0])].inserts)
-}
-
-func TestUpdateCDCEventCountsThrottlesAWrittenTableButNotFinal(t *testing.T) {
-	ydb, writes := cdcCountsTestDB()
-	updateCDCCounts(ydb, 1, false)
-	ydb.writePendingCDCCounts()
-
-	// changed, but written within the interval
-	updateCDCCounts(ydb, 2, false)
-	assert.Empty(t, ydb.pendingCDCCounts)
-
-	updateCDCCounts(ydb, 2, true)
-	ydb.writePendingCDCCounts()
-
-	require.Len(t, *writes, 2)
-	assert.Equal(t, int64(2), (*writes)[1][0].Inserts)
-}
-
-func TestFailedCDCCountsWriteIsRetriedWithTheNewestCounts(t *testing.T) {
-	ydb, writes := cdcCountsTestDB(errors.New("control plane unreachable"))
-	updateCDCCounts(ydb, 1, false)
-	ydb.writePendingCDCCounts()
-	assert.Empty(t, ydb.lastCDCCounts)
-	require.Len(t, ydb.pendingCDCCounts, 1)
-
-	updateCDCCounts(ydb, 5, false)
-	ydb.writePendingCDCCounts()
-
-	require.Len(t, *writes, 2)
-	assert.Equal(t, int64(5), (*writes)[1][0].Inserts)
-	assert.Empty(t, ydb.pendingCDCCounts)
-	assert.Equal(t, int64(5), ydb.lastCDCCounts[cdcCountsKey((*writes)[1][0])].inserts)
-}
-
-func TestFailedCDCCountsWriteKeepsCountsThatSupersededIt(t *testing.T) {
-	ydb, _ := cdcCountsTestDB()
-	updateCDCCounts(ydb, 1, false)
-	ydb.writeCDCCounts = func([]TableCDCCounts) error {
-		// arrives while the write is in flight
-		updateCDCCounts(ydb, 7, false)
-		return errors.New("control plane unreachable")
-	}
-	ydb.writePendingCDCCounts()
-
-	require.Len(t, ydb.pendingCDCCounts, 1)
-	for _, counts := range ydb.pendingCDCCounts {
-		assert.Equal(t, int64(7), counts.Inserts)
-	}
-	assert.Empty(t, ydb.lastCDCCounts)
-}
-
-func TestFinalizeWritesPendingFinalCDCCounts(t *testing.T) {
-	ydb, writes := cdcCountsTestDB()
-	updateCDCCounts(ydb, 1, false)
-	ydb.writePendingCDCCounts()
-	updateCDCCounts(ydb, 3, true)
-
-	ydb.Finalize()
-
-	require.Len(t, *writes, 2)
-	assert.Equal(t, int64(3), (*writes)[1][0].Inserts)
-	assert.Empty(t, ydb.pendingCDCCounts)
 }
 
 func TestYugabyteDBWantsCDCEventCounts(t *testing.T) {
