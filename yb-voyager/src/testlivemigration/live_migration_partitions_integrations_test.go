@@ -453,6 +453,7 @@ UPDATE partitions
 DELETE rows for partition
 */
 func TestLiveMigrationPartitionedTableWithChildPK(t *testing.T) {
+	t.Parallel()
 	lm := getLiveMigrationTestBasicForPartitionedTableWithChildPK(t, "test_partition_with_child_pk")
 
 	defer lm.Cleanup()
@@ -539,6 +540,7 @@ func TestLiveMigrationPartitionedTableWithChildPK(t *testing.T) {
 // With '--use-partition-root true', UPDATE/DELETE on a root without its own PK would match the
 // partition PK in every partition (#3834), so import must refuse before the snapshot.
 func TestLiveMigrationPartitionedTableWithChildPKRefusesUsePartitionRootTrue(t *testing.T) {
+	t.Parallel()
 	lm := getLiveMigrationTestBasicForPartitionedTableWithChildPK(t, "test_partition_child_pk_refuse_root")
 
 	defer lm.Cleanup()
@@ -612,7 +614,7 @@ Child Tables:
 This scenario is not supported yet and validating guardrail in export data for that
 */
 func TestLiveMigrationPartitionedTableWithChildTablesHavingDifferentPK(t *testing.T) {
-
+	t.Parallel()
 	lm := NewLiveMigrationTest(t, &TestConfig{
 		SourceDB: ContainerConfig{
 			Type:         "postgresql",
@@ -792,6 +794,7 @@ UPDATE customers
 DELETE rows for partition - 100
 */
 func TestLiveMigrationWithMultiLevelPartitioningWithChildTablesHasPK(t *testing.T) {
+	t.Parallel()
 	lm := NewLiveMigrationTest(t, &TestConfig{
 		SourceDB: ContainerConfig{
 			Type:         "postgresql",
@@ -1019,6 +1022,7 @@ with --use-partition-root=false, answering 'N' to the prompt, and then re-runnin
 import data after recreating the partitions.
 */
 func TestLiveMigrationPartitionedWithChildPKAndPartitionsAcrossDifferentSchemas(t *testing.T) {
+	t.Parallel()
 	lm := NewLiveMigrationTest(t, &TestConfig{
 		SourceDB: ContainerConfig{
 			Type:         "postgresql",
@@ -1340,6 +1344,7 @@ func validatingPartitionConsistencyCheck(lm *LiveMigrationTest) {
 }
 
 func TestLiveMigrationWithIterationsOnPartitionedTableWithChildPK(t *testing.T) {
+	t.Parallel()
 	lm := getLiveMigrationTestBasicForPartitionedTableWithChildPK(t, "test_iterations_on_partitioned_table_with_child_pk")
 
 	defer lm.Cleanup()

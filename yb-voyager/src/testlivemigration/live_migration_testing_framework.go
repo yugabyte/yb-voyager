@@ -93,6 +93,12 @@ type ContainerConfig struct {
 	MTLS *testcontainers.MTLSConfig
 }
 
+// minPhaseWaitTimeout floors every WaitFor* timeout (in seconds, like the timeouts themselves).
+// The waits poll and return as soon as the phase completes, so the floor costs a passing test
+// nothing; without it, tests sharing one CI runner and one pair of containers time out on phases
+// that complete a few seconds later.
+const minPhaseWaitTimeout time.Duration = 180
+
 // ============================================================
 // INITIALIZATION
 // ============================================================
@@ -823,11 +829,12 @@ func (lm *LiveMigrationTest) startArchiveChanges(withArchive bool, async bool, e
 
 func (lm *LiveMigrationTest) WaitForArchiveChangesComplete(archiveChangesTimeout time.Duration) error {
 	lm.t.Logf("Waiting for archive changes complete")
+	archiveChangesTimeout = max(archiveChangesTimeout, minPhaseWaitTimeout)
 	ok := utils.RetryWorkWithTimeout(1, archiveChangesTimeout, func() bool {
 		return lm.archiveChangesCmd.IsStopped()
 	})
 	if !ok {
-		return goerrors.Errorf("archive changes did not complete within %v", archiveChangesTimeout)
+		return goerrors.Errorf("archive changes did not complete within %ds", archiveChangesTimeout)
 	}
 	return nil
 }
@@ -1001,6 +1008,7 @@ func (lm *LiveMigrationTest) EndMigration(extraArgs map[string]string, withBacku
 // WaitForSnapshotComplete waits until snapshot phase is done
 func (lm *LiveMigrationTest) WaitForSnapshotComplete(expectedData map[string]int64, snapshotTimeout time.Duration) error {
 	lm.t.Logf("Waiting for snapshot complete")
+	snapshotTimeout = max(snapshotTimeout, minPhaseWaitTimeout)
 
 	ok := utils.RetryWorkWithTimeout(1, snapshotTimeout, func() bool {
 		ok, err := lm.snapshotPhaseCompleted(expectedData)
@@ -1021,18 +1029,21 @@ func (lm *LiveMigrationTest) WaitForSnapshotComplete(expectedData map[string]int
 // WaitForForwardStreamingComplete waits until streaming events are processed
 func (lm *LiveMigrationTest) WaitForForwardStreamingComplete(expectedChanges map[string]ChangesCount, streamingTimeout time.Duration, streamingSleep time.Duration) error {
 	lm.t.Logf("Waiting for streaming complete")
+	streamingTimeout = max(streamingTimeout, minPhaseWaitTimeout)
 
+	var lastMismatch string
 	ok := utils.RetryWorkWithTimeout(streamingSleep, streamingTimeout, func() bool {
-		ok, err := lm.streamingPhaseCompleted(expectedChanges, "source", "target")
+		ok, mismatch, err := lm.streamingPhaseCompleted(expectedChanges, "source", "target")
 		if err != nil {
 			lm.t.Logf("failed to get data migration report: %v", err)
 			return false
 		}
+		lastMismatch = mismatch
 		return ok
 	})
 
 	if !ok {
-		return goerrors.Errorf("streaming phase did not complete within %v", streamingTimeout)
+		return goerrors.Errorf("streaming phase did not complete within %ds: %s", streamingTimeout, lastMismatch)
 	}
 	lm.t.Logf("Streaming complete")
 	return nil
@@ -1041,18 +1052,21 @@ func (lm *LiveMigrationTest) WaitForForwardStreamingComplete(expectedChanges map
 // WaitForFallbackStreamingComplete waits until streaming events are processed (target -> source).
 func (lm *LiveMigrationTest) WaitForFallbackStreamingComplete(expectedChanges map[string]ChangesCount, streamingTimeout time.Duration, streamingSleep time.Duration) error {
 	lm.t.Logf("Waiting for streaming complete")
+	streamingTimeout = max(streamingTimeout, minPhaseWaitTimeout)
 
+	var lastMismatch string
 	ok := utils.RetryWorkWithTimeout(streamingSleep, streamingTimeout, func() bool {
-		ok, err := lm.streamingPhaseCompleted(expectedChanges, "target", "source")
+		ok, mismatch, err := lm.streamingPhaseCompleted(expectedChanges, "target", "source")
 		if err != nil {
 			lm.t.Logf("failed to get streaming data report: %v", err)
 			return false
 		}
+		lastMismatch = mismatch
 		return ok
 	})
 
 	if !ok {
-		return goerrors.Errorf("streaming phase did not complete within %v", streamingTimeout)
+		return goerrors.Errorf("streaming phase did not complete within %ds: %s", streamingTimeout, lastMismatch)
 	}
 	lm.t.Logf("Streaming complete")
 	return nil
@@ -1060,6 +1074,7 @@ func (lm *LiveMigrationTest) WaitForFallbackStreamingComplete(expectedChanges ma
 
 func (lm *LiveMigrationTest) WaitForFallForwardStreamingComplete(tables []string, streamingTimeout time.Duration, streamingSleep time.Duration) error {
 	fmt.Printf("Waiting for fall-forward streaming complete\n")
+	streamingTimeout = max(streamingTimeout, minPhaseWaitTimeout)
 
 	ok := utils.RetryWorkWithTimeout(streamingSleep, streamingTimeout, func() bool {
 		allMatch := true
@@ -1089,6 +1104,7 @@ func (lm *LiveMigrationTest) WaitForFallForwardStreamingComplete(tables []string
 
 func (lm *LiveMigrationTest) WaitForExportedEvents(expectedExportedEvents map[string]ChangesCount, streamingTimeout time.Duration, streamingSleep time.Duration) error {
 	lm.t.Logf("Waiting for exported events")
+	streamingTimeout = max(streamingTimeout, minPhaseWaitTimeout)
 
 	ok := utils.RetryWorkWithTimeout(streamingSleep, streamingTimeout, func() bool {
 		ok, err := lm.exportedEventsCompleted(expectedExportedEvents, "source")
@@ -1099,7 +1115,7 @@ func (lm *LiveMigrationTest) WaitForExportedEvents(expectedExportedEvents map[st
 		return ok
 	})
 	if !ok {
-		return goerrors.Errorf("exported events did not complete within %v", streamingTimeout)
+		return goerrors.Errorf("exported events did not complete within %ds", streamingTimeout)
 	}
 	lm.t.Logf("Exported events complete")
 	return nil
@@ -1108,6 +1124,7 @@ func (lm *LiveMigrationTest) WaitForExportedEvents(expectedExportedEvents map[st
 // WaitForCutoverComplete waits until cutover is done
 func (lm *LiveMigrationTest) WaitForCutoverComplete(iterationNumber int, cutoverTimeout time.Duration) error {
 	lm.t.Logf("Waiting for cutover complete")
+	cutoverTimeout = max(cutoverTimeout, minPhaseWaitTimeout)
 
 	// Initialize metaDB if not already done
 	if lm.metaDB == nil {
@@ -1122,7 +1139,7 @@ func (lm *LiveMigrationTest) WaitForCutoverComplete(iterationNumber int, cutover
 	})
 
 	if !ok {
-		return goerrors.Errorf("cutover did not complete within %v", cutoverTimeout)
+		return goerrors.Errorf("cutover did not complete within %ds", cutoverTimeout)
 	}
 	lm.t.Logf("Cutover complete")
 	//update the export and import commands to the new export and import commands
@@ -1134,6 +1151,7 @@ func (lm *LiveMigrationTest) WaitForCutoverComplete(iterationNumber int, cutover
 // WaitForCutoverSourceComplete waits until cutover to source is done
 func (lm *LiveMigrationTest) WaitForCutoverSourceComplete(iterationNumber int, cutoverTimeout time.Duration) error {
 	lm.t.Logf("Waiting for cutover to source complete")
+	cutoverTimeout = max(cutoverTimeout, minPhaseWaitTimeout)
 
 	// Initialize metaDB if not already done
 	if lm.metaDB == nil {
@@ -1148,7 +1166,7 @@ func (lm *LiveMigrationTest) WaitForCutoverSourceComplete(iterationNumber int, c
 	})
 
 	if !ok {
-		return goerrors.Errorf("cutover to source did not complete within %v", cutoverTimeout)
+		return goerrors.Errorf("cutover to source did not complete within %ds", cutoverTimeout)
 	}
 	lm.t.Logf("Cutover to source complete")
 	lm.exportCmd = lm.importToSourceCmd
@@ -1158,6 +1176,7 @@ func (lm *LiveMigrationTest) WaitForCutoverSourceComplete(iterationNumber int, c
 
 func (lm *LiveMigrationTest) WaitForFallForwardEnabled(iterationNo int, timeout time.Duration) error {
 	fmt.Printf("Waiting for fall-forward enabled\n")
+	timeout = max(timeout, minPhaseWaitTimeout)
 	if err := lm.InitMetaDB(); err != nil {
 		return goerrors.Errorf("failed to initialize meta db: %w", err)
 	}
@@ -1181,6 +1200,7 @@ func (lm *LiveMigrationTest) WaitForFallForwardEnabled(iterationNo int, timeout 
 
 func (lm *LiveMigrationTest) WaitForExportFromTargetStarted(timeout time.Duration) error {
 	fmt.Printf("Waiting for export from target started\n")
+	timeout = max(timeout, minPhaseWaitTimeout)
 	if err := lm.InitMetaDB(); err != nil {
 		return goerrors.Errorf("failed to initialize meta db: %w", err)
 	}
@@ -1200,6 +1220,7 @@ func (lm *LiveMigrationTest) WaitForExportFromTargetStarted(timeout time.Duratio
 
 func (lm *LiveMigrationTest) WaitForNextIterationInitialized(iterationNo int, waitTimeout time.Duration) error {
 	lm.t.Logf("Waiting for next iteration initialized")
+	waitTimeout = max(waitTimeout, minPhaseWaitTimeout)
 	// Initialize metaDB if not already done
 	if lm.metaDB == nil {
 		err := lm.InitMetaDB()
@@ -1240,7 +1261,7 @@ func (lm *LiveMigrationTest) WaitForNextIterationInitialized(iterationNo int, wa
 		return msr.NextIterationInitialized
 	})
 	if !ok {
-		return goerrors.Errorf("next iteration did not initialize within %v", waitTimeout)
+		return goerrors.Errorf("next iteration did not initialize within %ds", waitTimeout)
 	}
 	return nil
 }
@@ -1427,14 +1448,14 @@ type ChangesCount struct {
 }
 
 // streamingPhaseCompleted checks if streaming phase is complete
-func (lm *LiveMigrationTest) streamingPhaseCompleted(changesCount map[string]ChangesCount, exportFrom string, importTo string) (bool, error) {
+// When the phase is not complete, the returned string names the first table whose counts differ.
+func (lm *LiveMigrationTest) streamingPhaseCompleted(changesCount map[string]ChangesCount, exportFrom string, importTo string) (bool, string, error) {
 	lm.t.Logf("Waiting for streaming complete")
 	report, err := lm.GetDataMigrationReport()
 	if err != nil {
-		return false, goerrors.Errorf("failed to get data migration report: %w", err)
+		return false, "", goerrors.Errorf("failed to get data migration report: %w", err)
 	}
 
-	allMatches := true
 	for tableName, changesCount := range changesCount {
 		exportInserts := int64(0)
 		importInserts := int64(0)
@@ -1465,12 +1486,14 @@ func (lm *LiveMigrationTest) streamingPhaseCompleted(changesCount map[string]Cha
 			exportDeletes == expectedDeletes && exportDeletes == importDeletes
 
 		if !changesMatchForTable {
-			allMatches = false
-			break
+			return false, fmt.Sprintf("table %s: expected I/U/D %d/%d/%d, exported from %s %d/%d/%d, imported to %s %d/%d/%d",
+				tableName, expectedInserts, expectedUpdates, expectedDeletes,
+				exportFrom, exportInserts, exportUpdates, exportDeletes,
+				importTo, importInserts, importUpdates, importDeletes), nil
 		}
 	}
 
-	return allMatches, nil
+	return true, "", nil
 }
 
 func (lm *LiveMigrationTest) exportedEventsCompleted(expectedExportedEvents map[string]ChangesCount, exportFrom string) (bool, error) {
