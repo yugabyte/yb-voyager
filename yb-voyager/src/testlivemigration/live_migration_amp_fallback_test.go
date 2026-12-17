@@ -469,6 +469,59 @@ func TestAmpLiveMigrationFallbackGuardrails(t *testing.T) {
 	testutils.FatalIfError(t, err, "failed to wait for cutover to source complete")
 }
 
+// TestAmpLiveMigrationFallForwardBeforeImportDataRefused pins the refusal when import data to
+// source-replica runs before import data: the AMP target type is not recorded yet, so fall-forward
+// gets enabled, and import data to the AMP target then refuses to start.
+func TestAmpLiveMigrationFallForwardBeforeImportDataRefused(t *testing.T) {
+	t.Parallel()
+	lm := newAmpFallbackTest(t, "amp_fallforward_import_order")
+	defer lm.Cleanup()
+
+	err := lm.SetupContainers(context.Background())
+	testutils.FatalIfError(t, err, "failed to setup containers")
+	err = lm.SetupSchema()
+	testutils.FatalIfError(t, err, "failed to setup schema")
+	err = lm.RunExportSchema(nil)
+	testutils.FatalIfError(t, err, "failed to export schema")
+	err = lm.RunImportSchema(nil)
+	testutils.FatalIfError(t, err, "failed to import schema")
+	err = lm.StartExportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start export data")
+
+	// The source database stands in for the replica: the import is stopped once fall-forward is enabled.
+	sourceConfig := lm.GetSourceContainer().GetConfig()
+	sourceHost, sourcePort, err := lm.GetSourceContainer().GetHostPort()
+	require.NoError(t, err)
+	importToSourceReplica := testutils.NewVoyagerCommandRunner(nil, "import data to source-replica", []string{
+		"--export-dir", lm.exportDir,
+		"--source-replica-db-host", sourceHost,
+		"--source-replica-db-port", strconv.Itoa(sourcePort),
+		"--source-replica-db-user", sourceConfig.User,
+		"--source-replica-db-password", sourceConfig.Password,
+		"--source-replica-db-name", sourceConfig.DBName,
+		"--disable-pb", "true",
+		"--yes",
+	}, nil, true).WithT(t)
+	err = importToSourceReplica.Run()
+	require.NoError(t, err)
+	require.NoError(t, lm.InitMetaDB())
+	require.Eventually(t, func() bool {
+		msr, err := lm.GetMetaDB().GetMigrationStatusRecord()
+		return err == nil && msr.FallForwardEnabled
+	}, 2*time.Minute, 2*time.Second, "import data to source-replica should enable fall-forward before the target type is known")
+	if !importToSourceReplica.IsStopped() {
+		require.NoError(t, importToSourceReplica.GracefulStop(20))
+	}
+
+	err = lm.StartImportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start import data")
+	// Bounded wait: if the refusal regressed, the import would run instead of exiting.
+	err = lm.GetImportRunner().WaitForAsyncCompletion(2*time.Minute, 30*time.Second)
+	require.Error(t, err)
+	assert.Contains(t, lm.GetImportCommandStdout()+lm.GetImportCommandStderr(),
+		"cannot import data. Fall-forward is already enabled, and it is not supported for --target-db-type yugabytedb-amp.")
+}
+
 // TestAmpLiveMigrationFallbackRequiresFullReplicaIdentity pins that the fall-back exporter's
 // guardrails check REPLICA IDENTITY FULL on AMP before streaming: with one AMP table reset to
 // DEFAULT, the exporter that cutover starts fails, and cutover to target never completes, so the
