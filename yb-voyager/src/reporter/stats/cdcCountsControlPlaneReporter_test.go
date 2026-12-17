@@ -89,7 +89,7 @@ func cdcTotals(byTable map[sqlname.NameTuple]tgtdb.EventCounter) *utils.StructMa
 	return m
 }
 
-func fixedCDCTotals(orders, items sqlname.NameTuple) CDCTotalsReader {
+func fixedCDCTotals(orders, items sqlname.NameTuple) CDCCountsReader {
 	return func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
 		return cdcTotals(map[sqlname.NameTuple]tgtdb.EventCounter{
 			orders: {NumInserts: 3, NumUpdates: 2, NumDeletes: 1},
@@ -98,12 +98,12 @@ func fixedCDCTotals(orders, items sqlname.NameTuple) CDCTotalsReader {
 	}
 }
 
-func TestCDCTotalsReporterPublishesEveryTableEachTick(t *testing.T) {
+func TestCDCCountsControlPlaneReporterPublishesEveryTableEachTick(t *testing.T) {
 	orders, items := cdcTestTable("public", "orders"), cdcTestTable("sales", "items")
 	recorder := newCDCTotalsRecorder()
 	id := uuid.New()
 
-	r := StartCDCTotalsReporter("EXPORT CHANGES", id, fixedCDCTotals(orders, items), recorder.publish, time.Millisecond)
+	r := StartCDCCountsControlPlaneReporter("EXPORT CHANGES", id, fixedCDCTotals(orders, items), recorder.publish, time.Millisecond)
 	recorder.waitForCalls(t, 3)
 	r.Stop()
 
@@ -122,25 +122,25 @@ func TestCDCTotalsReporterPublishesEveryTableEachTick(t *testing.T) {
 	}
 }
 
-func TestCDCTotalsReporterStopPublishesOnceMoreExactlyOnce(t *testing.T) {
+func TestCDCCountsControlPlaneReporterStopPublishesOnceMoreExactlyOnce(t *testing.T) {
 	orders, items := cdcTestTable("public", "orders"), cdcTestTable("sales", "items")
 	recorder := newCDCTotalsRecorder()
 
-	r := StartCDCTotalsReporter("IMPORT CHANGES", uuid.New(), fixedCDCTotals(orders, items), recorder.publish, time.Hour)
+	r := StartCDCCountsControlPlaneReporter("IMPORT CHANGES", uuid.New(), fixedCDCTotals(orders, items), recorder.publish, time.Hour)
 	r.Stop()
 	r.Stop()
 
 	assert.Len(t, recorder.recorded(), 1)
 }
 
-func TestCDCTotalsReporterStopIsNilSafe(t *testing.T) {
-	var r *CDCTotalsReporter
+func TestCDCCountsControlPlaneReporterStopIsNilSafe(t *testing.T) {
+	var r *CDCCountsControlPlaneReporter
 	assert.NotPanics(t, r.Stop)
 }
 
-func TestCDCTotalsReporterSkipsATickWhoseReadFails(t *testing.T) {
+func TestCDCCountsControlPlaneReporterSkipsATickWhoseReadFails(t *testing.T) {
 	recorder := newCDCTotalsRecorder()
-	r := StartCDCTotalsReporter("IMPORT CHANGES", uuid.New(), func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+	r := StartCDCCountsControlPlaneReporter("IMPORT CHANGES", uuid.New(), func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
 		return nil, errors.New("target unreachable")
 	}, recorder.publish, time.Hour)
 	r.Stop()
