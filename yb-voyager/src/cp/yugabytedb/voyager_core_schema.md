@@ -70,6 +70,7 @@ Each command sets one entry when its phase starts and one when it completes:
 | import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
 | archive changes | `archive_changes.started` | `archive_changes.completed` |
+| end migration | `migration.end_started` | `migration.ended` |
 | export data, live (source exporter) | `data.changes_export_started` | `data.changes_exported` |
 | import data, live (target importer) | `data.changes_import_started` | `data.changes_imported` |
 | cutover to target, export data (source exporter) | `cutover.export_processing_started` | `cutover.export_processed` |
@@ -137,6 +138,13 @@ when archiving begins and its done entry when it stops successfully: after the
 final cutover (including the last iteration), or when `end migration` stops
 it. By then every processed segment has been archived or deleted, per
 `--policy`.
+
+`end migration` writes `migration.end_started` once the user confirms, and
+`migration.ended` after the source, target and export-dir cleanup finished, as
+the last step (for a migration with iterations, after the last one). Declining
+the prompt or failing writes no done entry. It never deletes `migration_state`
+rows, and the control plane connection does not depend on the export dir, so
+the write survives the cleanup.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is
