@@ -459,7 +459,7 @@ func debeziumExportData(config *dbzm.Config, tableNameToApproxRowCountMap map[st
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// Started once streaming begins; publishes the final totals when Debezium exits.
-	var cdcTotals *stats.CDCTotalsReporter
+	var cdcTotals *stats.CDCCountsControlPlaneReporter
 	defer func() { cdcTotals.Stop() }()
 	if config.SnapshotMode != "never" {
 		err := metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
@@ -589,7 +589,7 @@ func calculateStreamingProgress(ctx context.Context) {
 
 }
 
-func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStatus, progressTracker *ProgressTracker, ctx context.Context, cdcTotals **stats.CDCTotalsReporter) (bool, error) {
+func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStatus, progressTracker *ProgressTracker, ctx context.Context, cdcTotals **stats.CDCCountsControlPlaneReporter) (bool, error) {
 	if !status.SnapshotExportIsComplete() {
 		return false, nil
 	}
@@ -661,7 +661,7 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 				if err != nil {
 					return false, err
 				}
-				*cdcTotals = stats.StartCDCTotalsReporter("EXPORT CHANGES", migrationUUID, read, controlPlane.UpdateCDCEventCounts, cdcTotalsReportInterval)
+				*cdcTotals = stats.StartCDCCountsControlPlaneReporter("EXPORT CHANGES", migrationUUID, read, controlPlane.UpdateCDCEventCounts, cdcTotalsReportInterval)
 			}
 		}
 
