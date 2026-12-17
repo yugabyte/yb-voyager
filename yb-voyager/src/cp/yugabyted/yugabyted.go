@@ -296,6 +296,14 @@ func (cp *YugabyteD) ImportSchemaCompleted(importSchemaEvent *controlPlane.Impor
 	cp.createAndSendEvent(&importSchemaEvent.BaseEvent, "COMPLETED", "")
 }
 
+func (cp *YugabyteD) FinalizeSchemaStarted(finalizeSchemaEvent *controlPlane.FinalizeSchemaStartedEvent) {
+	cp.ImportSchemaStarted(finalizeSchemaEvent.AsImportSchemaStartedEvent())
+}
+
+func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.FinalizeSchemaCompletedEvent) {
+	cp.ImportSchemaCompleted(finalizeSchemaEvent.AsImportSchemaCompletedEvent())
+}
+
 func (cp *YugabyteD) SnapshotImportStarted(snapshotImportEvent *controlPlane.SnapshotImportStartedEvent) {
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, "IN PROGRESS", "")
 }
