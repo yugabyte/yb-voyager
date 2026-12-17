@@ -171,6 +171,7 @@ func handleCutoverAlreadyProcessedForExportData() {
 	switch exporterRole {
 	case SOURCE_DB_EXPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
+			resendCutoverExportDoneEntries()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case TARGET_DB_EXPORTER_FF_ROLE:
@@ -188,6 +189,7 @@ func handleCutoverAlreadyProcessedForExportData() {
 	//If cutover is not completed then start further commands after current export data
 	startFurtherCommandsAfterCurrentExportData()
 }
+
 func startFurtherCommandsAfterCurrentExportData() {
 	//Fallback import data to source command after export data from source
 	startFallBackSetupIfRequired()
@@ -396,6 +398,8 @@ func startNextIterationImportDataToTarget() {
 	env := os.Environ()
 	env = slices.Insert(env, 0, "TARGET_DB_PASSWORD="+source.Password)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager import data to target: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -960,6 +964,7 @@ func exportData() (failure error) {
 				injectCutoverToSourceExporterPostMarkProcessed()
 			}
 			if exporterRole == SOURCE_DB_EXPORTER_ROLE {
+				sendCutoverExportProcessedEvent()
 				injectCutoverToTargetExporterPostMarkProcessed()
 			}
 
@@ -1012,6 +1017,7 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	}
 	if ok {
 		utils.PrintAndLogf("Cutover already initiated, skipping export data")
+		sendCutoverExportProcessingStartedIfLiveSourceExport()
 		return nil
 	}
 
@@ -1034,6 +1040,7 @@ func startDebeziumAsPerExportTypeIfRequired(ctx context.Context, cancel context.
 	if err != nil {
 		return fmt.Errorf("failed to update cutover detected flag: %w", err)
 	}
+	sendCutoverExportProcessingStartedIfLiveSourceExport()
 	injectAfterCompletingDebezium()
 	return nil
 }
@@ -2060,7 +2067,6 @@ func exportDataOffline(ctx context.Context, cancel context.CancelFunc, finalTabl
 	}
 	displayExportedRowCountSnapshot(false)
 
-	// YDB control plane is only implemented for offline migration as of now
 	if exporterRole == SOURCE_DB_EXPORTER_ROLE {
 		exportDataCompleteEvent := createSnapshotExportCompletedEvent()
 		controlPlane.SnapshotExportCompleted(&exportDataCompleteEvent)
@@ -2306,6 +2312,8 @@ func startFallBackSetupIfRequired() {
 	env := os.Environ()
 	env = slices.Insert(env, 0, "SOURCE_DB_PASSWORD="+source.Password)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager import data to source: %w\n Please re-run with command :\n%s", err, cmdStr)

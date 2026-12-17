@@ -122,8 +122,14 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - Failure (error exit, signal, or any non-success exit): `status='failed'`, `error_message=<error>`, `finished_at=now()`.
 - Every close is guarded by `WHERE id = $id AND status = 'running'`. If it matches 0 rows the attempt was already closed by someone else and Voyager does not overwrite it.
 
-- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.snapshot_exported, data.snapshot_imported, schema.finalized, archive_changes.completed) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
-- If the write of the held step's own done event fails (after retries, or because its payload is invalid), the error is kept. The end-of-command close is then `failed` with "recording the step's completion in the control plane failed: <error>", unless the command itself failed, in which case that error is recorded. The platform therefore does not read a missing done entry as success.
+- The step execution stays `running` for the whole command. A phase's done entry (assessment.completed, schema.exported, schema.analyzed, schema.imported, data.snapshot_exported, data.snapshot_imported, schema.finalized, archive_changes.completed, data.changes_exported, data.changes_imported, cutover.export_processed, cutover.import_processed) and its `metadata` document are an ordinary stamped write and never close it, because commands keep working after sending their done event.
+- Cutover to target writes two entry pairs per command, under the step execution the command already holds (no new step is claimed). The source exporter belongs to `export data` and the target importer to `import data`:
+  - `cutover.export_processing_started` / `cutover.export_processed` (source exporter) and `cutover.import_processing_started` / `cutover.import_processed` (target importer).
+  - When the command detects cutover it writes `*_processing_started` and the command's `data.changes_exported` / `data.changes_imported` entry in one statement; that statement also unsets `*_processed` if it is currently true. A failed write of that statement is a failed done-event write for the step (the `data.changes_*` entry is the done event).
+  - When the command marks cutover processed (source exporter: after the slot and publication are dropped; target importer: after post-cutover processing, before it waits for the exporter) it writes `*_processed`.
+  - A resume that finds cutover detected but not processed takes the skip-streaming path and re-sends the detected statement there, once; the processed entry follows when the command marks cutover processed. A re-run that finds cutover already processed re-sends only the done entries (`data.changes_*` and `*_processed`) before exiting; that run still exits non-zero.
+  - Cutover is complete when both `cutover.export_processed` and `cutover.import_processed` are set.
+- If the write of the held step's own done event fails (after retries, because its payload is invalid, or because the event was dropped on a full event queue), the error is kept. The end-of-command close is then `failed` with "recording the step's completion in the control plane failed: <error>", unless the command itself failed, in which case that error is recorded. The platform therefore does not read a missing done entry as success.
 - If the controller closes the attempt mid-command (a cancel), the heartbeat notices and stops the command (section 6). Voyager does not check the status before writing a done entry.
 - The assessment that `export schema` may run first is a child process (`assess-migration`) that joins the parent's step execution (section 2): its rows are stamped with the parent's id, and it never claims, heartbeats or closes. The parent's heartbeat keeps the lease.
 - For steps with no done entry (`end-migration`), and for a success exit where the done event was never sent (for example `export schema` finding the schema already exported), the close is the same: `succeeded` at command end.
@@ -158,7 +164,7 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 | Attempt closed under us (controller cancel) | Command stops with an error exit |
 | Process killed (SIGKILL, node loss) | No close. The attempt stays `running` (its lease reads expired) until the controller closes it |
 | Command exits with error | Attempt closed `failed` with the error text |
-| Done event write fails (command otherwise succeeds) | Attempt closed `failed` with "recording the step's completion in the control plane failed: ..." |
+| Done event write fails or is dropped on a full queue (command otherwise succeeds) | Attempt closed `failed` with "recording the step's completion in the control plane failed: ..." |
 | `migration_state`/`metadata` write with claiming on and no attempt held | The write returns an error; no row is written |
 
 ## 11. Tests

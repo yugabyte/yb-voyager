@@ -183,6 +183,7 @@ func handleCutoverAlreadyProcessedForImportData() {
 	switch importerRole {
 	case TARGET_DB_IMPORTER_ROLE:
 		if GetCutoverStatus(metaDB) == COMPLETED {
+			resendCutoverImportDoneEntries()
 			utils.ErrExit("cutover to target already processed, exiting...")
 		}
 	case SOURCE_REPLICA_DB_IMPORTER_ROLE:
@@ -313,8 +314,11 @@ func importDataCommandFn(cmd *cobra.Command, args []string) {
 
 func sendImportDataPayloadToCallhomeAndControlPlane() {
 	//send callhome / control plane payload before starting export data from target
-	importDataCompletedEvent := createSnapshotImportCompletedEvent()
-	controlPlane.SnapshotImportCompleted(&importDataCompletedEvent)
+	// Offline: done only after post-snapshot processing. Live sent it when the
+	// snapshot load finished.
+	if !changeStreamingIsEnabled(importType) {
+		sendSnapshotImportCompletedEvent()
+	}
 	packAndSendImportDataToTargetPayload(COMPLETE, nil)
 }
 
@@ -454,6 +458,8 @@ func startExportDataFromSourceOnNextIteration() {
 
 	packAndSendImportDataToSourcePayload(COMPLETE, nil)
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager export data from source: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -736,6 +742,8 @@ func startExportDataFromTargetIfRequired() {
 
 	sendImportDataPayloadToCallhomeAndControlPlane()
 
+	// Exec replaces the process, so events still queued would be lost.
+	controlPlane.Finalize()
 	execErr := syscall.Exec(binary, cmd, env)
 	if execErr != nil {
 		utils.ErrExit("failed to run yb-voyager export data from target: %w\n Please re-run with command :\n%s", execErr, cmdStr)
@@ -1226,9 +1234,16 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 		utils.ErrExit("Failed to initialize error policy and error handler: %w", err)
 	}
 
+	// Decided before the snapshot import changes the file states it reads.
+	snapshotEvents := sendNoSnapshotImportEvents
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
-		importDataStartEvent := createSnapshotImportStartedEvent()
-		controlPlane.SnapshotImportStarted(&importDataStartEvent)
+		snapshotEvents = snapshotImportEventsToSend(importType, bool(startClean), importFileTasks, NewImportDataState(exportDir).GetFileImportState)
+	}
+	switch snapshotEvents {
+	case sendSnapshotImportStartedAndDone:
+		sendSnapshotImportStartedEvent()
+	case sendSnapshotImportDoneOnly:
+		sendSnapshotImportCompletedEvent()
 	}
 	err = updateTargetConfInMigrationStatus()
 	if err != nil {
@@ -1310,6 +1325,10 @@ func importData(importFileTasks []*ImportFileTask, errorPolicy importdata.ErrorP
 			utils.ErrExit("failed to import snapshot data: %w", err)
 		}
 		utils.PrintAndLogf("snapshot data import complete\n\n")
+		// Live: the snapshot is done here; what follows is the changes phase.
+		if snapshotEvents == sendSnapshotImportStartedAndDone && changeStreamingIsEnabled(importType) {
+			sendSnapshotImportCompletedEvent()
+		}
 	}
 
 	if changeStreamingIsEnabled(importType) {
@@ -1388,6 +1407,7 @@ func postCutoverProcessing(importTableList []sqlname.NameTuple) error {
 		injectCutoverToSourceImporterPostMarkProcessed()
 	}
 	if importerRole == TARGET_DB_IMPORTER_ROLE {
+		sendCutoverImportProcessedEvent()
 		injectCutoverToTargetImporterPostMarkProcessed()
 	}
 

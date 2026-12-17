@@ -651,6 +651,7 @@ func checkAndHandleSnapshotComplete(config *dbzm.Config, status *dbzm.ExportStat
 			if err != nil {
 				utils.ErrExit("failed to update migration status record: %w", err)
 			}
+			sendChangesExportStartedEvent()
 		}
 
 		utils.PrintAndLogfInfo("streaming changes to a local queue file...")
