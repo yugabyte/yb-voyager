@@ -71,10 +71,15 @@ Each command sets one entry when its phase starts and one when it completes:
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
 | archive changes | `archive_changes.started` | `archive_changes.completed` |
 | end migration | `migration.end_started` | `migration.ended` |
+| initiate cutover to target | `cutover.initiate_started` | `cutover.initiated` |
 | export data, live (source exporter) | `data.changes_export_started` | `data.changes_exported` |
 | import data, live (target importer) | `data.changes_import_started` | `data.changes_imported` |
 | cutover to target, export data (source exporter) | `cutover.export_processing_started` | `cutover.export_processed` |
 | cutover to target, import data (target importer) | `cutover.import_processing_started` | `cutover.import_processed` |
+
+Export and import process cutover independently, so either side's
+`cutover.*_processed` can be written first. Cutover is complete when both are
+true.
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
@@ -145,6 +150,13 @@ the last step (for a migration with iterations, after the last one). Declining
 the prompt or failing writes no done entry. It never deletes `migration_state`
 rows, and the control plane connection does not depend on the export dir, so
 the write survives the cleanup.
+
+`initiate cutover to target` writes `cutover.initiate_started` when it starts
+and `cutover.initiated` once the cutover request is recorded in the migration
+status record, including when an earlier run already recorded it. Such a
+re-run does not write the started entry, which would unset
+`cutover.initiated`; it only re-writes the done entry. A refused cutover or a
+declined prompt writes no done entry.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is
@@ -301,6 +313,7 @@ Command to step:
 | finalize-schema-post-data-import, `import schema --post-snapshot-import` | `finalize-schema` |
 | archive changes | `archive-changes` |
 | end migration | `end-migration` |
+| initiate cutover to target | `initiate-cutover` |
 
 A phase's done entry and its `metadata` document are an ordinary stamped
 write; they never close the attempt. It is closed once, when the command ends.

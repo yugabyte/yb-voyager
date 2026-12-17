@@ -27,6 +27,7 @@ const (
 	STEP_FINALIZE_SCHEMA         = "finalize-schema"
 	STEP_ARCHIVE_CHANGES         = "archive-changes"
 	STEP_END_MIGRATION           = "end-migration"
+	STEP_INITIATE_CUTOVER        = "initiate-cutover"
 )
 
 // StepForCommand is the step registry: the step a command claims, if any.
@@ -53,6 +54,8 @@ func StepForCommand(commandPath string, postSnapshotImport bool) (string, bool) 
 		return STEP_ARCHIVE_CHANGES, true
 	case "yb-voyager end migration":
 		return STEP_END_MIGRATION, true
+	case "yb-voyager initiate cutover to target":
+		return STEP_INITIATE_CUTOVER, true
 	}
 	return "", false
 }

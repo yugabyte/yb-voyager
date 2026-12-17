@@ -58,29 +58,31 @@ func init() {
 	mustMarkPersistentFlagHidden(cutoverToCmd, "yes") //for non TTY shell e.g jenkins for docker case
 }
 
-func InitiateCutover(dbRole string, prepareforFallback bool, useYBgRPCConnector bool) error {
+// InitiateCutover records a cutover request. requested is true when the request
+// is recorded, by this call or an earlier one, and false when the user declines.
+func InitiateCutover(dbRole string, prepareforFallback bool, useYBgRPCConnector bool) (requested bool, err error) {
 
 	if dbRole == "source" || dbRole == "source-replica" {
 		if GetCutoverStatus(metaDB) != COMPLETED {
-			return goerrors.Errorf("cutover to target must be completed before initiating cutover to %s", dbRole)
+			return false, goerrors.Errorf("cutover to target must be completed before initiating cutover to %s", dbRole)
 		}
 	}
 
 	userFacingActionMsg := fmt.Sprintf("cutover to %s", dbRole)
 	if !utils.AskPrompt(fmt.Sprintf("Are you sure you want to initiate %s? (y/n)", userFacingActionMsg)) {
 		utils.PrintAndLogf("Aborting %s", userFacingActionMsg)
-		return nil
+		return false, nil
 	}
 	alreadyInitiated := false
 	alreadyInitiatedMsg := fmt.Sprintf("cutover to %s already initiated, wait for it to complete", dbRole)
 
 	msr, err := metaDB.GetMigrationStatusRecord()
 	if err != nil {
-		return fmt.Errorf("failed to get migration status record: %w", err)
+		return false, fmt.Errorf("failed to get migration status record: %w", err)
 	}
 	if restartSourceToTargetNextIteration {
 		if !iterativeCutoverSupported(msr) {
-			return goerrors.Errorf("iterative live migration is not supported for this migration")
+			return false, goerrors.Errorf("iterative live migration is not supported for this migration")
 		}
 	}
 
@@ -117,7 +119,7 @@ func InitiateCutover(dbRole string, prepareforFallback bool, useYBgRPCConnector 
 		}
 	})
 	if err != nil {
-		return fmt.Errorf("failed to update MSR: %w", err)
+		return false, fmt.Errorf("failed to update MSR: %w", err)
 	}
 
 	if alreadyInitiated {
@@ -125,7 +127,7 @@ func InitiateCutover(dbRole string, prepareforFallback bool, useYBgRPCConnector 
 	} else {
 		utils.PrintAndLogf("%s initiated, wait for it to complete", userFacingActionMsg)
 	}
-	return nil
+	return true, nil
 }
 
 func iterativeCutoverSupported(msr *metadb.MigrationStatusRecord) bool {

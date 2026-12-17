@@ -52,8 +52,9 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **`Init` fails fast** when claiming is on and a table or column it uses is
   missing. With both variables unset, no query or statement differs from a run
   without claiming.
-- **Offline commands only.** Live, fall-back and fall-forward are not
-  supported under `VOYAGER_OPERATION_ID` (see Known gaps).
+- **Offline and live without fall-back or fall-forward.** Fall-back,
+  fall-forward and iterations are not supported under `VOYAGER_OPERATION_ID`
+  (see Known gaps).
 
 ## Known gaps
 
@@ -61,11 +62,11 @@ Full design: `design-specs/cp-step-claiming.md`.
   entry.** `migration.ended` is only written on success.
 - **A failed `migration.ended` write closes `end-migration` `failed`** although
   cleanup finished. It cannot be rerun, because the export dir is gone.
-- **Step claiming: live flows are unsupported.** `export data` and `import
-  data` claim whatever the export type. At cutover they hand off with
+- **Step claiming: fall-back, fall-forward and iterations are unsupported.**
+  At cutover their `export data` and `import data` hand off with
   `syscall.Exec`, which runs no exit handler, so the step execution stays
-  `running` (queued events are written first). The exec'd command claims nothing, so its control plane writes
-  are refused.
+  `running` (queued events are written first). The exec'd command claims
+  nothing, so its control plane writes are refused.
 - **Step claiming: a done event dropped before the publisher is lost.** A
   non-string assessment report or a marshal failure drops it before it is
   sent, so the step closes `succeeded` with no done entry.
