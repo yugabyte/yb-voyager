@@ -894,3 +894,28 @@ func TestLookupPerTableFlagTables(t *testing.T) {
 	}, problems)
 	assert.ElementsMatch(t, []string{`test_schema."Orders"`, "events"}, lo.Keys(resolved))
 }
+
+func TestParseExportDataChecksToSkip(t *testing.T) {
+	tests := []struct {
+		name    string
+		raw     string
+		want    []string
+		wantErr string
+	}{
+		{name: "unset skips nothing", raw: "", want: []string{}},
+		{name: "deferrable_constraints", raw: "deferrable_constraints", want: []string{"deferrable_constraints"}},
+		{name: "spaces and empty entries are trimmed", raw: " deferrable_constraints , ", want: []string{"deferrable_constraints"}},
+		{name: "an unknown name is an error", raw: "deferrable_constraints,non_pk", wantErr: "unknown --skip-guardrail-checks value(s) [non_pk]; supported: deferrable_constraints"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := parseExportDataChecksToSkip(tt.raw)
+			if tt.wantErr != "" {
+				require.EqualError(t, err, tt.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.ElementsMatch(t, tt.want, got)
+		})
+	}
+}
