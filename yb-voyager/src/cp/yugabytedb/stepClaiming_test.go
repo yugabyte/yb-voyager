@@ -73,6 +73,7 @@ var stepClaimSchemaDDL = []string{
 	`CREATE UNIQUE INDEX one_running_per_step ON voyager_core.step_execution (migration_id, step) WHERE status = 'running'`,
 	`ALTER TABLE voyager_core.migration_state ADD COLUMN step_execution_id bigint`,
 	`ALTER TABLE voyager_core.metadata ADD COLUMN step_execution_id bigint`,
+	`ALTER TABLE voyager_core.table_data_progress ADD COLUMN step_execution_id bigint`,
 }
 
 func TestStepClaiming(t *testing.T) {
@@ -175,6 +176,19 @@ func TestStepClaiming(t *testing.T) {
 		require.NoError(t, rows.Err())
 		return result
 	}
+	// rowStamp is the step_execution_id of the migration's single table_data_progress row.
+	rowStamp := func(t *testing.T, migrationID uuid.UUID) sql.NullInt64 {
+		var id sql.NullInt64
+		require.NoError(t, db.QueryRow(`SELECT step_execution_id FROM voyager_core.table_data_progress WHERE migration_id = $1`, migrationID).Scan(&id))
+		return id
+	}
+	progress := func(migrationID uuid.UUID, rows int64) []TableProgress {
+		return []TableProgress{{MigrationUUID: migrationID, EventType: "EXPORT DATA", SchemaName: "public", TableName: "orders",
+			Status: STATUS_IN_PROGRESS, TotalRowCount: 10, CompletedRowCount: rows}}
+	}
+	cdcCounts := func(migrationID uuid.UUID, inserts int64) []TableCDCCounts {
+		return []TableCDCCounts{{MigrationUUID: migrationID, EventType: "EXPORT CHANGES", SchemaName: "public", TableName: "orders", Inserts: inserts}}
+	}
 	waitFor := func(t *testing.T, what string, cond func() bool) {
 		deadline := time.Now().Add(15 * time.Second)
 		for !cond() {
@@ -216,6 +230,13 @@ func TestStepClaiming(t *testing.T) {
 			"column step_execution_id of table voyager_core.metadata does not exist")
 		_, err = db.Exec(`ALTER TABLE voyager_core.metadata ADD COLUMN step_execution_id bigint`)
 		require.NoError(t, err)
+
+		_, err = db.Exec(`ALTER TABLE voyager_core.table_data_progress DROP COLUMN step_execution_id`)
+		require.NoError(t, err)
+		assert.ErrorContains(t, New(t.TempDir()).Init(),
+			"column step_execution_id of table voyager_core.table_data_progress does not exist")
+		_, err = db.Exec(`ALTER TABLE voyager_core.table_data_progress ADD COLUMN step_execution_id bigint`)
+		require.NoError(t, err)
 	})
 
 	t.Run("operation id unset: no claim, no rows, no stamp", func(t *testing.T) {
@@ -231,6 +252,11 @@ func TestStepClaiming(t *testing.T) {
 		var count int
 		require.NoError(t, db.QueryRow(`SELECT count(*) FROM voyager_core.step_execution WHERE migration_id = $1`, migrationID).Scan(&count))
 		assert.Equal(t, 0, count)
+
+		require.NoError(t, controlPlane.sendTableDataProgress(progress(migrationID, 3)))
+		assert.Equal(t, sql.NullInt64{}, rowStamp(t, migrationID))
+		require.NoError(t, controlPlane.sendTableCDCCounts(cdcCounts(migrationID, 2)))
+		assert.Equal(t, sql.NullInt64{}, rowStamp(t, migrationID))
 	})
 
 	t.Run("claim, heartbeat, stamped entries; the done event leaves the step running", func(t *testing.T) {
@@ -257,6 +283,10 @@ func TestStepClaiming(t *testing.T) {
 		require.NoError(t, db.QueryRow(`SELECT step_execution_id FROM voyager_core.metadata WHERE migration_id = $1`, migrationID).Scan(&metadataStamp))
 		assert.Equal(t, sql.NullInt64{Int64: attemptID, Valid: true}, metadataStamp)
 
+		// table_data_progress carries the step execution that last wrote the row.
+		require.NoError(t, controlPlane.sendTableDataProgress(progress(migrationID, 3)))
+		assert.Equal(t, sql.NullInt64{Int64: attemptID, Valid: true}, rowStamp(t, migrationID))
+
 		require.NoError(t, sendEvent(t, controlPlane, migrationID, "EXPORT SCHEMA", STATUS_COMPLETED, ""))
 		stillRunning := attempts(t, migrationID, cp.STEP_EXPORT_SCHEMA)
 		require.Len(t, stillRunning, 1)
@@ -279,6 +309,16 @@ func TestStepClaiming(t *testing.T) {
 		assert.ErrorContains(t, sendEvent(t, controlPlane, migrationID, "IMPORT SCHEMA", STATUS_IN_PROGRESS, ""),
 			"IMPORT SCHEMA not recorded: step claiming is on but no step execution is held")
 		assert.NotContains(t, stampedEntries(t, migrationID), "schema.import_started")
+
+		// The row keeps the stamp of the step execution that wrote it; a refused write changes nothing.
+		assert.ErrorContains(t, controlPlane.sendTableDataProgress(progress(migrationID, 9)),
+			"table data progress not recorded: step claiming is on but no step execution is held")
+		assert.ErrorContains(t, controlPlane.sendTableCDCCounts(cdcCounts(migrationID, 9)),
+			"table CDC counts not recorded: step claiming is on but no step execution is held")
+		assert.Equal(t, sql.NullInt64{Int64: attemptID, Valid: true}, rowStamp(t, migrationID))
+		var snapshotRows, cdcInserts int64
+		require.NoError(t, db.QueryRow(`SELECT snapshot_rows, cdc_inserts FROM voyager_core.table_data_progress WHERE migration_id = $1`, migrationID).Scan(&snapshotRows, &cdcInserts))
+		assert.Equal(t, []int64{3, 0}, []int64{snapshotRows, cdcInserts})
 	})
 
 	t.Run("a failed write of the step's own done event closes the step failed", func(t *testing.T) {

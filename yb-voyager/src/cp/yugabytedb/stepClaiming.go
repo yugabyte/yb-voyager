@@ -201,7 +201,7 @@ func (cp *YugabyteDB) checkStepClaimingTables() error {
 			}
 		}
 	}
-	for _, table := range []string{QUALIFIED_MIGRATION_STATE_TABLE_NAME, QUALIFIED_METADATA_TABLE_NAME} {
+	for _, table := range []string{QUALIFIED_MIGRATION_STATE_TABLE_NAME, QUALIFIED_METADATA_TABLE_NAME, QUALIFIED_TABLE_DATA_PROGRESS_TABLE_NAME} {
 		var present bool
 		err := cp.connPool.QueryRow(context.Background(), `
 			SELECT EXISTS (
