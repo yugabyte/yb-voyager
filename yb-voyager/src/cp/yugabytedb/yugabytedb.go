@@ -422,9 +422,9 @@ var migrationPhases = map[string]migrationPhase{
 	"ASSESS MIGRATION": {"assessment.started", "assessment.completed", "assessment", payloadVersionFromDocument},
 	"EXPORT SCHEMA":    {"schema.export_started", "schema.exported", "", nil},
 	"ANALYZE SCHEMA":   {"schema.analysis_started", "schema.analyzed", "schema_analysis", schemaAnalysisPayloadVersion},
-	"EXPORT DATA":      {"data.export_started", "data.exported", "", nil},
+	"EXPORT DATA":      {"data.snapshot_export_started", "data.snapshot_exported", "", nil},
 	"IMPORT SCHEMA":    {"schema.import_started", "schema.imported", "", nil},
-	"IMPORT DATA":      {"data.import_started", "data.imported", "", nil},
+	"IMPORT DATA":      {"data.snapshot_import_started", "data.snapshot_imported", "", nil},
 	"FINALIZE SCHEMA":  {"schema.finalize_started", "schema.finalized", "", nil},
 }
 
