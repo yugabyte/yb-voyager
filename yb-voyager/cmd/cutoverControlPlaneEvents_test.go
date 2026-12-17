@@ -77,9 +77,11 @@ func TestCutoverInitiateStartedIsNotSentOnceRequested(t *testing.T) {
 		{"first run", false, []string{"started"}},
 		{"re-run after the request was recorded", true, nil},
 	} {
-		recorder := &cutoverEventRecorder{NoopControlPlane: noopcp.New()}
-		controlPlane = recorder
-		sendCutoverInitiateStartedEventUnlessRequested(&metadb.MigrationStatusRecord{CutoverToTargetRequested: tc.requested})
-		assert.Equal(t, tc.want, recorder.kinds, tc.name)
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &cutoverEventRecorder{NoopControlPlane: noopcp.New()}
+			controlPlane = recorder
+			sendCutoverInitiateStartedEventUnlessRequested(&metadb.MigrationStatusRecord{CutoverToTargetRequested: tc.requested})
+			assert.Equal(t, tc.want, recorder.kinds)
+		})
 	}
 }
