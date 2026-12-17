@@ -43,7 +43,6 @@ import (
 	"github.com/tebeka/atexit"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/callhome"
-	"github.com/yugabyte/yb-voyager/yb-voyager/src/constants"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/datafile"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/dbzm"
@@ -798,16 +797,16 @@ func exportData() (failure error) {
 	}
 
 	err = metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
-		switch source.DBType {
-		case POSTGRESQL:
-			record.SourceRenameTablesMap = partitionsToRootTableMap
-		case YUGABYTEDB:
+		switch {
+		case isTargetDBExporter(exporterRole):
 			//Need to keep this as separate field as we have to rename tables in case of partitions for export from target as we do for source but
 			//partitions can change on target during migration so need to handle that case
 			record.TargetRenameTablesMap = partitionsToRootTableMap
 			record.TargetExportedTableListWithLeafPartitions = lo.Map(finalTableList, func(t sqlname.NameTuple, _ int) string {
 				return t.ForOutput()
 			})
+		case source.DBType == POSTGRESQL:
+			record.SourceRenameTablesMap = partitionsToRootTableMap
 		}
 	})
 	if err != nil {
@@ -848,7 +847,7 @@ func exportData() (failure error) {
 	//handle case of display in case user is filtering few partitions in table-list
 	tableListToDisplay := lo.Map(tableListTuplesToDisplay, func(table sqlname.NameTuple, _ int) string {
 		partitions, ok := leafPartitions.Get(table)
-		if slices.Contains([]string{POSTGRESQL, YUGABYTEDB}, source.DBType) && ok && msr.IsExportTableListSet {
+		if isPostgresFamilyDBType(source.DBType) && ok && msr.IsExportTableListSet {
 			partitions := strings.Join(lo.Map(partitions, func(partition sqlname.NameTuple, _ int) string {
 				return partition.ForOutput()
 			}), ", ")
@@ -934,8 +933,8 @@ func exportData() (failure error) {
 						utils.ErrExit("failed to delete stream id after data export: %w", err)
 					}
 				} else {
-					fmt.Println("Deleting YB replication slot and publication...")
-					err = deleteYBReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, source)
+					fmt.Println("Deleting replication slot and publication on the target...")
+					err = deleteTargetReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, source)
 					if err != nil {
 						utils.ErrExit("failed to delete replication slot and publication after data export: %w", err)
 					}
@@ -1141,7 +1140,7 @@ func startReplicationSlotWALMonitor(ctx context.Context, pg *srcdb.PostgreSQL, s
 func checkExportDataPermissions(finalTableList []sqlname.NameTuple) {
 	// If source is PostgreSQL or YB, check if the number of existing replicaton slots is less than the max allowed
 	if (source.DBType == POSTGRESQL && changeStreamingIsEnabled(exportType)) ||
-		(source.DBType == YUGABYTEDB && !bool(useYBgRPCConnector)) {
+		(isTargetDBExporter(exporterRole) && !bool(useYBgRPCConnector)) {
 		// The queries used to check replication slots on YB don't throw an error even if logical replication is not supported
 		// in that YB version. They are inbuilt PG queries and will return the default values i.e. max allowed slots = 10 and
 		// current slots = 0
@@ -1199,8 +1198,7 @@ func updateCallhomeExportPhase() {
 // required only for postgresql/yugabytedb since GetAllTables() returns all tables and partitions
 // addAllLeafPartitions - this flag helps this function understand if it needs add leaf partitions or the list already consist it
 func addLeafPartitionsInTableList(tableList []sqlname.NameTuple, addAllLeafPartitions bool) (map[string]string, []sqlname.NameTuple, error) {
-	requiredForSource := source.DBType == "postgresql" || source.DBType == "yugabytedb"
-	if !requiredForSource {
+	if !isPostgresFamilyDBType(source.DBType) {
 		return nil, tableList, nil
 	}
 	// here we are adding leaf partitions in the list only in yb or pg because events in the
@@ -1489,10 +1487,7 @@ func getSequenceInitialValuesFromDB() (*utils.StructMap[sqlname.NameTuple, int64
 
 // Return the nameTuple of the qualfieidObj string
 func getNameTupleFromQualifiedObject(qualifiedObjectStr string, qualifiedObjectName *sqlname.ObjectName, goToNameRegDirectly bool) (sqlname.NameTuple, error) {
-	sourceTypeHandlesPartitionAsSeparateTable := func(dbType string) bool {
-		return dbType == POSTGRESQL || dbType == YUGABYTEDB
-	}
-	if !sourceTypeHandlesPartitionAsSeparateTable(source.DBType) || goToNameRegDirectly {
+	if !isPostgresFamilyDBType(source.DBType) || goToNameRegDirectly {
 		//ORACLE and MySQL no need to care about leaf partitions
 		tuple, err := namereg.NameReg.LookupTableName(qualifiedObjectStr)
 		if err != nil {
@@ -1642,18 +1637,9 @@ func retrieveFirstRunListAndPartitionsRootMap(msr *metadb.MigrationStatusRecord)
 	storedTableList := make([]string, 0)
 	isFirstRunOfTargetExporter := false
 	fetchNameTupleFromNameRegDirectly := true
-	switch source.DBType {
-	case ORACLE, MYSQL:
-		storedTableList = msr.TableListExportedFromSource
-	case POSTGRESQL:
-		storedTableList = msr.SourceExportedTableListWithLeafPartitions
-		partitionsToRootTableMap = msr.SourceRenameTablesMap
-		//In case of PG we need to check the leaf condititon for the tables in table list first and then return the nametuple
-		//via namereg or handcrafted one
-		fetchNameTupleFromNameRegDirectly = false
-	case YUGABYTEDB:
-
-		//In case of YB we need to check the leaf condititon for the tables in table list first and then return the nametuple
+	switch {
+	case isTargetDBExporter(exporterRole):
+		//In case of the target DB we need to check the leaf condititon for the tables in table list first and then return the nametuple
 		//via namereg or handcrafted one
 		fetchNameTupleFromNameRegDirectly = false
 		// On subsequent run after the first we will use the stored table with leaf partitions
@@ -1669,7 +1655,14 @@ func retrieveFirstRunListAndPartitionsRootMap(msr *metadb.MigrationStatusRecord)
 			}
 
 		}
-
+	case source.DBType == POSTGRESQL:
+		storedTableList = msr.SourceExportedTableListWithLeafPartitions
+		partitionsToRootTableMap = msr.SourceRenameTablesMap
+		//In case of PG we need to check the leaf condititon for the tables in table list first and then return the nametuple
+		//via namereg or handcrafted one
+		fetchNameTupleFromNameRegDirectly = false
+	case source.DBType == ORACLE, source.DBType == MYSQL:
+		storedTableList = msr.TableListExportedFromSource
 	}
 
 	log.Infof("stored table list from meta db - %v", storedTableList)
@@ -1682,15 +1675,13 @@ func retrieveFirstRunListAndPartitionsRootMap(msr *metadb.MigrationStatusRecord)
 		firstRunTableWithLeafsAndRoots = append(firstRunTableWithLeafsAndRoots, tuple)
 	}
 
-	if source.DBType == YUGABYTEDB {
-		//For the first run of export data from target we will fetch the leaf partitions from target and store them
-		if isFirstRunOfTargetExporter {
-			//Now add the leaf partitions to the stored table-list for the first run of export data from target
-			// as it will only have root table names and get the partitionsToRootTableMap
-			partitionsToRootTableMap, firstRunTableWithLeafsAndRoots, err = addLeafPartitionsInTableList(firstRunTableWithLeafsAndRoots, true)
-			if err != nil {
-				return nil, nil, errs.NewExportDataError(errs.RETRIEVE_FIRST_RUN_TABLE_LIST_OPERATION, "add_leaf_partitions", err)
-			}
+	//For the first run of export data from target we will fetch the leaf partitions from target and store them
+	if isFirstRunOfTargetExporter {
+		//Now add the leaf partitions to the stored table-list for the first run of export data from target
+		// as it will only have root table names and get the partitionsToRootTableMap
+		partitionsToRootTableMap, firstRunTableWithLeafsAndRoots, err = addLeafPartitionsInTableList(firstRunTableWithLeafsAndRoots, true)
+		if err != nil {
+			return nil, nil, errs.NewExportDataError(errs.RETRIEVE_FIRST_RUN_TABLE_LIST_OPERATION, "add_leaf_partitions", err)
 		}
 	}
 	return firstRunTableWithLeafsAndRoots, partitionsToRootTableMap, nil
@@ -2543,7 +2534,7 @@ func reportLeafPartitionsWithMismatchedPrimaryKeys(
 	rootToLeafPartitions *utils.StructMap[sqlname.NameTuple, []sqlname.NameTuple],
 	hasPK func(sqlname.NameTuple) bool,
 ) {
-	if source.DBType != constants.POSTGRESQL && source.DBType != constants.YUGABYTEDB {
+	if !isPostgresFamilyDBType(source.DBType) {
 		return
 	}
 	mismatches := utils.NewStructMap[sqlname.NameTuple, []string]()
@@ -2793,8 +2784,14 @@ func validateExcludeColumnListFlag() error {
 	return err
 }
 
+// isPostgresFamilyDBType reports whether dbType has PostgreSQL catalogs, where leaf partitions are tables
+// of their own and change events name the leaf. It is about the database being queried, not the exporter's role.
+func isPostgresFamilyDBType(dbType string) bool {
+	return dbType == POSTGRESQL || dbType == YUGABYTEDB
+}
+
 // migrationSourceIsPostgreSQL reports whether the migration's source database is PostgreSQL. The target
-// exporter has source.DBType set to YUGABYTEDB, so for it the original source is read from the MSR.
+// exporter has source.DBType set to the target's DB type, so for it the original source is read from the MSR.
 func migrationSourceIsPostgreSQL() bool {
 	if isTargetDBExporter(exporterRole) {
 		return GetSourceDBTypeFromMSR() == POSTGRESQL

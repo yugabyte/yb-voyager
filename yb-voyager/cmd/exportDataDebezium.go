@@ -191,9 +191,9 @@ func prepareDebeziumConfig(partitionsToRootTableMap map[string]string, tableList
 		}
 	} else if isTargetDBExporter(exporterRole) {
 		if !msr.UseYBgRPCConnector {
-			err = createYBReplicationSlotAndPublication(tableList, leafPartitions)
+			err = createTargetReplicationSlotAndPublication(tableList, leafPartitions)
 			if err != nil {
-				return nil, nil, fmt.Errorf("failed to create yb replication slot and publication: %w", err)
+				return nil, nil, fmt.Errorf("failed to create target replication slot and publication: %w", err)
 			}
 
 			msr, err := metaDB.GetMigrationStatusRecord()
@@ -218,7 +218,7 @@ func prepareDebeziumConfig(partitionsToRootTableMap map[string]string, tableList
 // matches a column by the OID at the root of its domain chain, which is the only way to recognise a
 // domain over one of these types, and extension types like hstore have a different OID per database.
 func getStringifyTypeOids() (map[string]int, error) {
-	if source.DBType != POSTGRESQL && source.DBType != YUGABYTEDB {
+	if !isPostgresFamilyDBType(source.DBType) {
 		return nil, nil
 	}
 	typeNames := append(slices.Clone(dbzm.StringifiedBuiltInTypeNames), dbzm.StringifiedExtensionTypeNames...)
@@ -694,51 +694,30 @@ func writeDataFileDescriptor(exportDir string, status *dbzm.ExportStatus) error 
 	return nil
 }
 
-func createYBReplicationSlotAndPublication(tableList []sqlname.NameTuple, leafPartitions *utils.StructMap[sqlname.NameTuple, []sqlname.NameTuple]) error {
-	ybDB, ok := source.DB().(*srcdb.YugabyteDB)
+func createTargetReplicationSlotAndPublication(tableList []sqlname.NameTuple, leafPartitions *utils.StructMap[sqlname.NameTuple, []sqlname.NameTuple]) error {
+	slotManager, ok := source.DB().(srcdb.LogicalReplicationSlotManager)
 	if !ok {
-		return errors.New("unable to cast source DB to YugabyteDB")
+		return goerrors.Errorf("%s does not support creating a replication slot and publication for export data from target", source.DBType)
 	}
-	replicationConn, err := ybDB.GetReplicationConnection()
-	if err != nil {
-		return fmt.Errorf("export snapshot: failed to create replication connection: %w", err)
-	}
-
-	defer func() {
-		err := replicationConn.Close(context.Background())
-		if err != nil {
-			log.Errorf("close replication connection: %v", err)
-		}
-	}()
-	var finalTableList []string
-	for _, table := range tableList {
-		_, ok := leafPartitions.Get(table)
-		if ok {
-			// tablelist should not have root and leaf both so not adding root table in table list
-			continue
-		}
-		// for case sensitive tables in yugabytedb, we need to use the quoted table name
-		finalTableList = append(finalTableList, table.ForUserQuery())
-	}
+	// Roots are left out: a partitioned table in a publication publishes all of its leaf partitions, even those not in the table list.
+	publicationTableList := lo.Filter(tableList, func(table sqlname.NameTuple, _ int) bool {
+		_, isPartitionedRoot := leafPartitions.Get(table)
+		return !isPartitionedRoot
+	})
 
 	publicationName := "voyager_dbz_publication_" + strings.ReplaceAll(migrationUUID.String(), "-", "_")
-	err = ybDB.CreatePublication(replicationConn, publicationName, finalTableList)
-	if err != nil {
-		return fmt.Errorf("create publication: %w", err)
-	}
 	replicationSlotName := fmt.Sprintf("voyager_%s", strings.ReplaceAll(migrationUUID.String(), "-", "_"))
-	slotName, err := ybDB.CreateOrGetLogicalReplicationSlot(replicationConn, replicationSlotName)
+	err := slotManager.CreateOrGetReplicationSlotAndPublication(replicationSlotName, publicationName, publicationTableList)
 	if err != nil {
-		return fmt.Errorf("export snapshot: failed to create replication slot: %w", err)
+		return fmt.Errorf("create or get replication slot and publication: %w", err)
 	}
 	yellowBold := color.New(color.FgYellow, color.Bold)
-	utils.PrintAndLog(yellowBold.Sprintf("Created replication slot '%s' on source YugabyteDB database. "+
+	utils.PrintAndLog(yellowBold.Sprintf("Created replication slot '%s' on target database. "+
 		"Be sure to run either 'initiate cutover to source', 'initiate cutover to source-replica' or 'end migration' command after completing/aborting this migration to drop the replication slot. "+
 		"This is important to avoid filling up disk space.", replicationSlotName))
 
-	// save replication slot, publication name in MSR
 	err = metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
-		record.YBReplicationSlotName = slotName
+		record.YBReplicationSlotName = replicationSlotName
 		record.YBPublicationName = publicationName
 	})
 	if err != nil {

@@ -701,7 +701,7 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 	}
 
 	if msr.ExportFromTargetFallBackStarted || msr.ExportFromTargetFallForwardStarted {
-		fmt.Println("deleting yb replication slot and publication")
+		fmt.Println("deleting replication slot and publication on the target")
 		sourceYB := srcdb.Source{
 			DBType:         tconf.TargetDBType,
 			Host:           tconf.Host,
@@ -720,12 +720,12 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 		}
 		err = sourceYB.DB().Connect()
 		if err != nil {
-			utils.ErrExit("connecting to YB as source db for deleting replication slot and publication: %w", err)
+			utils.ErrExit("connecting to the target db for deleting replication slot and publication: %w", err)
 		}
 		defer sourceYB.DB().Disconnect()
-		err = deleteYBReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, sourceYB)
+		err = deleteTargetReplicationSlotAndPublication(msr.YBReplicationSlotName, msr.YBPublicationName, sourceYB)
 		if err != nil {
-			utils.ErrExit("deleting yb replication slot and publication: %w", err)
+			utils.ErrExit("deleting replication slot and publication on the target: %w", err)
 		}
 	}
 
@@ -736,29 +736,12 @@ func cleanupTargetDB(msr *metadb.MigrationStatusRecord) {
 	deleteCDCStreamIDForEndMigration(tconf)
 }
 
-func deleteYBReplicationSlotAndPublication(replicationSlotName string, publicationName string, source srcdb.Source) (err error) {
-	ybDB, ok := source.DB().(*srcdb.YugabyteDB)
+func deleteTargetReplicationSlotAndPublication(replicationSlotName string, publicationName string, source srcdb.Source) error {
+	slotManager, ok := source.DB().(srcdb.LogicalReplicationSlotManager)
 	if !ok {
-		return goerrors.Errorf("unable to cast source db to yugabytedb")
+		return goerrors.Errorf("%s does not support dropping the target replication slot and publication", source.DBType)
 	}
-
-	if replicationSlotName != "" && source.DBType == YUGABYTEDB {
-		log.Info("deleting yb replication slot: ", replicationSlotName)
-		err = ybDB.DropLogicalReplicationSlot(nil, replicationSlotName)
-		if err != nil {
-			return fmt.Errorf("dropping YB replication slot name: %w", err)
-		}
-	}
-
-	if publicationName != "" && source.DBType == YUGABYTEDB {
-		log.Info("deleting yb publication: ", publicationName)
-		err = ybDB.DropPublication(publicationName)
-		if err != nil {
-			return fmt.Errorf("dropping YB publication name: %w", err)
-		}
-	}
-
-	return nil
+	return slotManager.DropReplicationSlotAndPublication(replicationSlotName, publicationName)
 }
 
 func deleteCDCStreamIDForEndMigration(tconf *tgtdb.TargetConf) {

@@ -26,6 +26,14 @@ import (
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
 )
 
+// LogicalReplicationSlotManager creates and drops a logical replication slot together with its publication.
+// Creation keeps an existing slot and publication so that a restarted exporter resumes from them;
+// on drop, an empty name skips that object.
+type LogicalReplicationSlotManager interface {
+	CreateOrGetReplicationSlotAndPublication(replicationSlotName string, publicationName string, tableList []sqlname.NameTuple) error
+	DropReplicationSlotAndPublication(replicationSlotName string, publicationName string) error
+}
+
 type SourceDB interface {
 	Connect() error
 	Disconnect()
