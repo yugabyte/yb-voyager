@@ -27,4 +27,5 @@ var stepForEventType = map[string]string{
 	"IMPORT SCHEMA":    controlPlane.STEP_IMPORT_SCHEMA,
 	"IMPORT DATA":      controlPlane.STEP_IMPORT_DATA_TO_TARGET,
 	"FINALIZE SCHEMA":  controlPlane.STEP_FINALIZE_SCHEMA,
+	"ARCHIVE CHANGES":  controlPlane.STEP_ARCHIVE_CHANGES,
 }

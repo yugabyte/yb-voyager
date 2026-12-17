@@ -70,9 +70,16 @@ when it completes:
 | export data | `data.snapshot_export_started` | `data.snapshot_exported` |
 | import data | `data.snapshot_import_started` | `data.snapshot_imported` |
 | finalize-schema-post-data-import | `schema.finalize_started` | `schema.finalized` |
+| archive changes | `archive_changes.started` | `archive_changes.completed` |
 
 `import schema --post-snapshot-import` is finalize-schema-post-data-import and
 writes the finalize entries, not the import schema ones.
+
+`archive changes` runs during a live migration. It writes its started entry
+when archiving begins and its done entry when it stops successfully: after the
+final cutover (including the last iteration), or when `end migration` stops
+it. By then every processed segment has been archived or deleted, per
+`--policy`.
 
 Starting a command whose done entry is currently true appends that entry as
 false, so a re-run is not read as done while it is in progress. Nothing is
@@ -174,6 +181,7 @@ Command to step:
 | export data (source exporter) | `export-data-from-source` |
 | import data (target importer) | `import-data-to-target` |
 | finalize-schema-post-data-import, `import schema --post-snapshot-import` | `finalize-schema` |
+| archive changes | `archive-changes` |
 | end migration | `end-migration` |
 
 A phase's done entry and its `metadata` document are an ordinary stamped

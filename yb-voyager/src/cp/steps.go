@@ -25,6 +25,7 @@ const (
 	STEP_EXPORT_DATA_FROM_SOURCE = "export-data-from-source"
 	STEP_IMPORT_DATA_TO_TARGET   = "import-data-to-target"
 	STEP_FINALIZE_SCHEMA         = "finalize-schema"
+	STEP_ARCHIVE_CHANGES         = "archive-changes"
 	STEP_END_MIGRATION           = "end-migration"
 )
 
@@ -48,6 +49,8 @@ func StepForCommand(commandPath string, postSnapshotImport bool) (string, bool) 
 		return STEP_IMPORT_DATA_TO_TARGET, true
 	case "yb-voyager finalize-schema-post-data-import":
 		return STEP_FINALIZE_SCHEMA, true
+	case "yb-voyager archive changes":
+		return STEP_ARCHIVE_CHANGES, true
 	case "yb-voyager end migration":
 		return STEP_END_MIGRATION, true
 	}

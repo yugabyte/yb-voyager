@@ -304,6 +304,13 @@ func (cp *YugabyteD) FinalizeSchemaCompleted(finalizeSchemaEvent *controlPlane.F
 	cp.ImportSchemaCompleted(finalizeSchemaEvent.AsImportSchemaCompletedEvent())
 }
 
+// yugabyted has no archive changes phase; it never received these events.
+func (cp *YugabyteD) ArchiveChangesStarted(archiveChangesEvent *controlPlane.ArchiveChangesStartedEvent) {
+}
+
+func (cp *YugabyteD) ArchiveChangesCompleted(archiveChangesEvent *controlPlane.ArchiveChangesCompletedEvent) {
+}
+
 func (cp *YugabyteD) SnapshotImportStarted(snapshotImportEvent *controlPlane.SnapshotImportStartedEvent) {
 	cp.createAndSendEvent(&snapshotImportEvent.BaseEvent, "IN PROGRESS", "")
 }
