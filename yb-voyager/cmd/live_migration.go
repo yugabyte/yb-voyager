@@ -160,7 +160,7 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 
 	// After InitLiveMigrationState, which resets the per-table stats on --start-clean.
 	if importerRole == TARGET_DB_IMPORTER_ROLE && controlPlane.WantsCDCEventCounts() {
-		cdcTotals := reporter.StartCDCTotalsReporter("IMPORT CHANGES", migrationUUID, func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+		cdcTotals := reporter.StartCDCCountsControlPlaneReporter("IMPORT CHANGES", migrationUUID, func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
 			return state.GetImportedEventsStatsForTableList(tableNames, migrationUUID)
 		}, controlPlane.UpdateCDCEventCounts, cdcTotalsReportInterval)
 		defer cdcTotals.Stop()

@@ -32,7 +32,7 @@ const cdcTotalsReportInterval = 5 * time.Second
 
 // exportCDCTotals reads the live source export's per-table totals from the
 // metaDB, with a zero for every exported table that has no change yet.
-func exportCDCTotals() (stats.CDCTotalsReader, error) {
+func exportCDCTotals() (stats.CDCCountsReader, error) {
 	tables, err := exportedTableNameTuples()
 	if err != nil {
 		return nil, fmt.Errorf("resolve the exported tables for CDC totals: %w", err)
