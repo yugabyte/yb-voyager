@@ -1065,7 +1065,8 @@ func initPGLiveMigrationAndExportSnapshotIfRequired(ctx context.Context, cancel 
 	// 2. export snapshot corresponding to replication slot by passing it to pg_dump
 	// 3. start debezium with configration to read changes from the created replication slot, publication.
 
-	if !dataIsExported() { // if snapshot is not already done...
+	resumedAfterSnapshot := dataIsExported()
+	if !resumedAfterSnapshot { // if snapshot is not already done...
 		err = createReplicationSlotAndExportSnapshotIfRequiredForPG(ctx, cancel, finalTableList, tablesColumnList, leafPartitions)
 		if err != nil {
 			return fmt.Errorf("create replication slot and export snapshot: %w", err)
@@ -1075,6 +1076,11 @@ func initPGLiveMigrationAndExportSnapshotIfRequired(ctx context.Context, cancel 
 	msr, err := metaDB.GetMigrationStatusRecord()
 	if err != nil {
 		utils.ErrExit("get migration status record: %w", err)
+	}
+
+	// Re-sent on resume: the first run's write is async and may never have landed.
+	if resumedAfterSnapshot {
+		reportCDCResources(exporterRole, source.DBType, msr.PGReplicationSlotName, msr.PGPublicationName)
 	}
 
 	isActive, err := checkIfReplicationSlotIsActive(msr.PGReplicationSlotName)
@@ -1385,6 +1391,7 @@ func createAndStoreReplicationSlotAndPublication(finalTableList []sqlname.NameTu
 	if err != nil {
 		return "", fmt.Errorf("update PGReplicationSlotName: update migration status record: %w", err)
 	}
+	reportCDCResources(exporterRole, source.DBType, res.SlotName, publicationName)
 
 	if fpErr := injectReplicationSlotReadyPrePgDumpFailure(); fpErr != nil {
 		return "", fpErr
@@ -3262,3 +3269,7 @@ func copyExcludedColumnsToNextIteration(currentMetaDB *metadb.MetaDB, nextIterat
 	}
 	return nil
 }
+
+// Tells the control plane which replication slot and publication a live
+// source export created, so they can be shown and cleaned up. Also sent on a
+// resume, with the names the first run stored in the MSR.

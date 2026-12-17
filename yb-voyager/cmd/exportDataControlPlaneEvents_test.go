@@ -22,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/noopcp"
@@ -134,4 +135,45 @@ func TestLiveExportControlPlaneEvents(t *testing.T) {
 	for _, event := range recorder.events {
 		assert.Equal(t, migrationUUID, event.MigrationUUID)
 	}
+}
+
+type cdcResourcesRecorder struct {
+	*noopcp.NoopControlPlane
+	events []cp.CDCResourcesEvent
+}
+
+func (r *cdcResourcesRecorder) ReportCDCResources(e *cp.CDCResourcesEvent) {
+	r.events = append(r.events, *e)
+}
+
+func useCDCResourcesRecorder(t *testing.T) *cdcResourcesRecorder {
+	savedControlPlane, savedMigrationUUID, savedSource := controlPlane, migrationUUID, source
+	t.Cleanup(func() { controlPlane, migrationUUID, source = savedControlPlane, savedMigrationUUID, savedSource })
+	recorder := &cdcResourcesRecorder{NoopControlPlane: noopcp.New()}
+	controlPlane = recorder
+	migrationUUID = uuid.New()
+	source.DBType = POSTGRESQL
+	source.Host = "localhost"
+	return recorder
+}
+
+func TestReportCDCResourcesFiresOnceForTheSourceExporter(t *testing.T) {
+	recorder := useCDCResourcesRecorder(t)
+	reportCDCResources(SOURCE_DB_EXPORTER_ROLE, POSTGRESQL, "voyager_slot", "voyager_dbz_publication_pub")
+
+	require.Len(t, recorder.events, 1)
+	e := recorder.events[0]
+	assert.Equal(t, "voyager_slot", e.ReplicationSlot)
+	assert.Equal(t, "voyager_dbz_publication_pub", e.Publication)
+	assert.Equal(t, POSTGRESQL, e.DBType)
+	assert.Equal(t, migrationUUID, e.MigrationUUID)
+}
+
+func TestReportCDCResourcesSkipsOtherExportersAndSources(t *testing.T) {
+	recorder := useCDCResourcesRecorder(t)
+	reportCDCResources(TARGET_DB_EXPORTER_FB_ROLE, POSTGRESQL, "s", "p")
+	reportCDCResources(TARGET_DB_EXPORTER_FF_ROLE, POSTGRESQL, "s", "p")
+	reportCDCResources(SOURCE_DB_EXPORTER_ROLE, ORACLE, "s", "p")
+	reportCDCResources(SOURCE_DB_EXPORTER_ROLE, YUGABYTEDB, "s", "p")
+	assert.Empty(t, recorder.events)
 }

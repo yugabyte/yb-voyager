@@ -119,6 +119,9 @@ type ControlPlane interface {
 	UpdateCDCEventCounts([]*UpdateCDCEventCountsEvent)
 	WantsCDCEventCounts() bool
 
+	// Live source export only, once its replication slot and publication exist.
+	ReportCDCResources(*CDCResourcesEvent)
+
 	MigrationEnded(*MigrationEndedEvent)
 
 	// ClaimStep, CloseStep and ChildProcessEnv are the step claiming hooks; see
@@ -341,6 +344,14 @@ type UpdateCDCEventCountsEvent struct {
 	Inserts   int64
 	Updates   int64
 	Deletes   int64
+}
+
+// The CDC resources a live source export created on the source database.
+// BaseEvent.DBType is the source type.
+type CDCResourcesEvent struct {
+	BaseEvent
+	ReplicationSlot string
+	Publication     string
 }
 
 // Sent on a resume that finds cutover to target already processed.

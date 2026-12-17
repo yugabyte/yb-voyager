@@ -106,6 +106,10 @@ Full design: `design-specs/cp-step-claiming.md`.
   `target`/`import` is the only other stream written; the
   fall-back and fall-forward legs report nothing, and there is no iteration
   column. Both streams also get the `cdc_*` counts.
+- **`cdc_resources` is appended again on each live export resume**, with the
+  same names. The write is not retried past
+  `exec`'s attempts and a failure is only logged; a platform that never sees
+  the document cannot list the slot and publication for cleanup.
 - **CDC counts are written synchronously, as complete totals.** The command
   sends every table's cumulative totals every 5 s and once when streaming
   stops. `UpdateCDCEventCounts` writes them in one upsert and returns; a failed

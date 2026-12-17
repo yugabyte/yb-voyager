@@ -153,8 +153,29 @@ newest row per `(migration_id, kind)`, ordered by `generated_at`, then `id`.
 |---|---|---|
 | `assessment` | assess-migration, on completion | the assessment report |
 | `schema_analysis` | analyze-schema, on completion | the schema analysis report |
+| `cdc_resources` | live source export data, when it creates the replication slot and publication, and on each resume | the CDC resources Voyager created on the source |
 
 `payload_version` is the version of the document's format.
+
+`cdc_resources` payload (`payload_version` `1.0`), so a platform can show and
+clean up what a live export leaves on the source:
+
+```json
+{"source_db_type": "postgresql", "replication_slot": "voyager_<uuid>", "publication": "voyager_dbz_publication_<uuid>"}
+```
+
+- PostgreSQL sources only. Oracle live exports create the LogMiner flush
+  table (`VOYAGER_LOG_MINING_FLUSH_<uuid>`), which this document does not
+  report; MySQL creates nothing.
+- Written once the slot and publication are created and their names are
+  stored in the migration status record, before the snapshot is exported.
+  Written again on each resume after the snapshot, with the stored names. A
+  repeat is a new row with the same names; the newest row is current.
+- Not written for the fall-back and fall-forward exporters or an offline
+  `export data`.
+- Like the other documents, it carries the held `step_execution_id`, and a
+  write with no open attempt is an error when step claiming is on. A failed
+  write is logged and never fails the export.
 
 ## `table_data_progress`
 
