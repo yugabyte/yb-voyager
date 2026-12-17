@@ -28,23 +28,23 @@ import (
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
 )
 
-type CDCTotalsReader func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error)
+type CDCCountsReader func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error)
 
-// CDCTotalsReporter publishes every table's cumulative CDC counts every
+// CDCCountsControlPlaneReporter publishes every table's cumulative CDC counts every
 // interval while streaming, and once more on Stop. A failed read skips that
 // tick: reporting never fails the stream.
-type CDCTotalsReporter struct {
+type CDCCountsControlPlaneReporter struct {
 	eventType     string
 	migrationUUID uuid.UUID
-	read          CDCTotalsReader
+	read          CDCCountsReader
 	publish       func([]*cp.UpdateCDCEventCountsEvent)
 	stop          chan struct{}
 	done          chan struct{}
 	stopOnce      sync.Once
 }
 
-func StartCDCTotalsReporter(eventType string, migrationUUID uuid.UUID, read CDCTotalsReader, publish func([]*cp.UpdateCDCEventCountsEvent), interval time.Duration) *CDCTotalsReporter {
-	r := &CDCTotalsReporter{
+func StartCDCCountsControlPlaneReporter(eventType string, migrationUUID uuid.UUID, read CDCCountsReader, publish func([]*cp.UpdateCDCEventCountsEvent), interval time.Duration) *CDCCountsControlPlaneReporter {
+	r := &CDCCountsControlPlaneReporter{
 		eventType:     eventType,
 		migrationUUID: migrationUUID,
 		read:          read,
@@ -56,7 +56,7 @@ func StartCDCTotalsReporter(eventType string, migrationUUID uuid.UUID, read CDCT
 	return r
 }
 
-func (r *CDCTotalsReporter) run(interval time.Duration) {
+func (r *CDCCountsControlPlaneReporter) run(interval time.Duration) {
 	defer close(r.done)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -72,7 +72,7 @@ func (r *CDCTotalsReporter) run(interval time.Duration) {
 
 // Stop publishes the final totals from the caller's goroutine, after the
 // ticker goroutine has exited. Nil-safe and idempotent.
-func (r *CDCTotalsReporter) Stop() {
+func (r *CDCCountsControlPlaneReporter) Stop() {
 	if r == nil {
 		return
 	}
@@ -83,7 +83,7 @@ func (r *CDCTotalsReporter) Stop() {
 	})
 }
 
-func (r *CDCTotalsReporter) tick() {
+func (r *CDCCountsControlPlaneReporter) tick() {
 	totals, err := r.read()
 	if err != nil {
 		log.Warnf("reading %s CDC totals for the control plane: %v", r.eventType, err)
@@ -95,7 +95,7 @@ func (r *CDCTotalsReporter) tick() {
 	}
 }
 
-func (r *CDCTotalsReporter) toEvents(totals *utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter]) []*cp.UpdateCDCEventCountsEvent {
+func (r *CDCCountsControlPlaneReporter) toEvents(totals *utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter]) []*cp.UpdateCDCEventCountsEvent {
 	var events []*cp.UpdateCDCEventCountsEvent
 	// the callback never returns an error
 	_ = totals.IterKV(func(nt sqlname.NameTuple, ec *tgtdb.EventCounter) (bool, error) {

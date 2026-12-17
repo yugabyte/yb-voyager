@@ -1059,7 +1059,7 @@ func initPGLiveMigrationAndExportSnapshotIfRequired(ctx context.Context, cancel 
 		utils.ErrExit("get migration status record: %w", err)
 	}
 
-	// A first run reported them when it created them.
+	// Re-sent on resume: the first run's write is async and may never have landed.
 	if resumedAfterSnapshot {
 		reportCDCResources(exporterRole, source.DBType, msr.PGReplicationSlotName, msr.PGPublicationName)
 	}
