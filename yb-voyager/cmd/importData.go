@@ -618,6 +618,9 @@ func setImportTypeAndIdentityColumnMetaDBKeyForImporterRole(importerRole string)
 
 	switch importerRole {
 	case TARGET_DB_IMPORTER_ROLE:
+		if record.FallForwardEnabled && tconf.TargetDBType == YUGABYTEDB_AMP {
+			return goerrors.Errorf("cannot import data. Fall-forward is already enabled, and it is not supported for --target-db-type %s.", YUGABYTEDB_AMP)
+		}
 		importType = record.ExportTypeFromSource
 		identityColumnsMetaDBKey = metadb.TARGET_DB_IDENTITY_COLUMNS_KEY
 	case SOURCE_REPLICA_DB_IMPORTER_ROLE:
