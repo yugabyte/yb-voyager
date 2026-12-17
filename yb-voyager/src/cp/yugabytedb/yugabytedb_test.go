@@ -184,6 +184,32 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 	})
 	flush()
 
+	cdcCountsEvent := func(id uuid.UUID, eventType, table string, inserts, updates, deletes int64) *cp.UpdateCDCEventCountsEvent {
+		return &cp.UpdateCDCEventCountsEvent{
+			BaseEvent: cp.BaseEvent{EventType: eventType, MigrationUUID: id, SchemaNames: []string{"public"}},
+			TableName: table, Inserts: inserts, Updates: updates, Deletes: deletes,
+		}
+	}
+	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
+		cdcCountsEvent(migrationUUID, "EXPORT CHANGES", "orders", 7, 3, 1),
+	})
+	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
+		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 4, 2, 0),
+	})
+	// each call writes synchronously: the later totals replace the earlier ones
+	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
+		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 5, 2, 0),
+	})
+	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
+		cdcCountsEvent(migrationUUID, "IMPORT CHANGES", "customers", 6, 2, 1),
+	})
+	// a changes-only migration has no snapshot row yet
+	changesOnlyUUID := uuid.New()
+	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
+		cdcCountsEvent(changesOnlyUUID, "EXPORT CHANGES", `o'brien`, 2, 0, 0),
+	})
+	flush()
+
 	// Events the control plane cannot map are rejected whole: nothing is
 	// written for them, under a migration id of their own.
 	rejectedUUID := uuid.New()
@@ -206,6 +232,9 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 	controlPlane.UpdateImportedRowCount([]*cp.UpdateImportedRowCountEvent{
 		{BaseUpdateRowCountEvent: cp.BaseUpdateRowCountEvent{
 			BaseEvent: rejected("EXPORT SCHEMA"), TableName: "bad_event_type", Status: "IN PROGRESS"}},
+	})
+	controlPlane.UpdateCDCEventCounts([]*cp.UpdateCDCEventCountsEvent{
+		cdcCountsEvent(rejectedUUID, "EXPORT DATA", "bad_cdc_event_type", 1, 0, 0),
 	})
 	flush()
 
@@ -236,6 +265,9 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 		} {
 			assert.ErrorContains(t, controlPlane.sendTableDataProgress([]TableProgress{tc.progress}), tc.wantErr)
 		}
+		assert.ErrorContains(t, controlPlane.sendTableCDCCounts([]TableCDCCounts{
+			{MigrationUUID: rejectedUUID, EventType: "EXPORT DATA", TableName: "bad_cdc_event_type"}}),
+			`unknown CDC counts event type "EXPORT DATA" for table bad_cdc_event_type`)
 	})
 
 	// The entry names are spelled out here, not read from migrationPhases, so a
@@ -539,6 +571,35 @@ func TestYugabyteDBControlPlaneWrites(t *testing.T) {
 			{"source", "export", "public", "orders", "completed", sql.NullInt64{Int64: 100, Valid: true}, 120},
 			{"target", "import", "public", "customers", "in_progress", sql.NullInt64{Int64: 120, Valid: true}, 60},
 			{"target", "import", "public", `o'brien`, "in_progress", sql.NullInt64{Int64: 10, Valid: true}, 5},
+		}, got)
+	})
+
+	// The snapshot columns above are unchanged by the CDC writes.
+	t.Run("table_data_progress cdc counts", func(t *testing.T) {
+		rows, err := db.Query(`SELECT migration_id = $1, db_role, direction, table_name, status, snapshot_rows,
+				cdc_inserts, cdc_updates, cdc_deletes
+			FROM voyager_core.table_data_progress WHERE migration_id IN ($1, $2)
+			ORDER BY migration_id = $1, direction, table_name`, migrationUUID, changesOnlyUUID)
+		require.NoError(t, err)
+		defer rows.Close()
+		type counts struct {
+			main                           bool
+			role, direction, table, status string
+			snapshotRows, ins, upd, del    int64
+		}
+		var got []counts
+		for rows.Next() {
+			var c counts
+			require.NoError(t, rows.Scan(&c.main, &c.role, &c.direction, &c.table, &c.status, &c.snapshotRows, &c.ins, &c.upd, &c.del))
+			got = append(got, c)
+		}
+		require.NoError(t, rows.Err())
+		assert.Equal(t, []counts{
+			{false, "source", "export", `o'brien`, "not_started", 0, 2, 0, 0},
+			{true, "source", "export", "items", "not_started", 0, 0, 0, 0},
+			{true, "source", "export", "orders", "completed", 120, 7, 3, 1},
+			{true, "target", "import", "customers", "in_progress", 60, 6, 2, 1},
+			{true, "target", "import", `o'brien`, "in_progress", 5, 0, 0, 0},
 		}, got)
 	})
 }

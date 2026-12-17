@@ -169,8 +169,27 @@ One row per table per stream, upserted in place while a command runs.
 - `snapshot_rows_estimated`: the table's total row count as Voyager estimates it.
 - `snapshot_rows`: rows exported or imported so far.
 
-Voyager does not write `snapshot_rows_errored`, the `cdc_*` counters or
-`details`.
+- `cdc_inserts`, `cdc_updates`, `cdc_deletes`: changes counted per table
+  during live migration, cumulative over every run of the migration.
+  - `source`/`export`: changes the live source `export data` has exported to
+    its queue. Written by the source exporter only.
+  - `target`/`import`: changes the live `import data` to target has applied.
+    Written by the target importer only.
+  - Written every 5 s while streaming as complete totals for every table, so
+    `updated_at` moves each tick, and once more when streaming stops. The
+    write is synchronous. A failed write is logged, and the next tick writes
+    newer totals.
+  - The write sets only these three columns and `updated_at`. A row it creates
+    (changes-only, or a snapshot that wrote no row) keeps the defaults for
+    `status` and the `snapshot_*` columns.
+  - `--start-clean` restarts the counts from 0. On export, every exported
+    table is written, so a table with no change since the restart reads 0.
+
+The live backlog of a table is `source`/`export` minus `target`/`import`, per
+count. The two rows are written independently, so the difference can briefly
+be negative. A missing row counts as 0.
+
+Voyager does not write `snapshot_rows_errored` or `details`.
 
 ## Step claiming tables (platform-owned)
 

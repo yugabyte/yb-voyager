@@ -158,6 +158,14 @@ func streamChanges(state *ImportDataState, tableNames []sqlname.NameTuple, table
 		return fmt.Errorf("failed to initialize stats reporter: %w", err)
 	}
 
+	// After InitLiveMigrationState, which resets the per-table stats on --start-clean.
+	if importerRole == TARGET_DB_IMPORTER_ROLE && controlPlane.WantsCDCEventCounts() {
+		cdcTotals := reporter.StartCDCCountsControlPlaneReporter("IMPORT CHANGES", migrationUUID, func() (*utils.StructMap[sqlname.NameTuple, *tgtdb.EventCounter], error) {
+			return state.GetImportedEventsStatsForTableList(tableNames, migrationUUID)
+		}, controlPlane.UpdateCDCEventCounts, cdcTotalsReportInterval)
+		defer cdcTotals.Stop()
+	}
+
 	tablePartitionKeyMap, err := getCdcPartitioningStrategyPerTable(tableNames)
 	if err != nil {
 		return fmt.Errorf("error handling cdc partitioning strategy: %w", err)

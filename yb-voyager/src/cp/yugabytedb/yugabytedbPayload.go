@@ -38,3 +38,14 @@ type TableProgress struct {
 	TotalRowCount     int64
 	CompletedRowCount int64
 }
+
+// One table's cumulative CDC event counts, as written to table_data_progress.
+type TableCDCCounts struct {
+	MigrationUUID uuid.UUID
+	EventType     string
+	SchemaName    string
+	TableName     string
+	Inserts       int64
+	Updates       int64
+	Deletes       int64
+}

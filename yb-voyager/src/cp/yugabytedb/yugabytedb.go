@@ -364,6 +364,25 @@ func (cp *YugabyteDB) UpdateImportedRowCount(
 	}
 }
 
+func (cp *YugabyteDB) WantsCDCEventCounts() bool {
+	return true
+}
+
+// Writes synchronously: the events carry complete totals, so a failed write is
+// superseded by the next tick's.
+func (cp *YugabyteDB) UpdateCDCEventCounts(events []*controlPlane.UpdateCDCEventCountsEvent) {
+	if len(events) == 0 {
+		return
+	}
+	countsList := make([]TableCDCCounts, 0, len(events))
+	for _, event := range events {
+		countsList = append(countsList, cdcCountsFromEvent(event))
+	}
+	if err := cp.sendTableCDCCounts(countsList); err != nil {
+		log.Errorf("Couldn't send table CDC counts to the control plane. %s", err)
+	}
+}
+
 func (cp *YugabyteDB) MigrationEnded(migrationEndedEvent *controlPlane.MigrationEndedEvent) {
 }
 
@@ -752,4 +771,76 @@ func (cp *YugabyteDB) exec(cmd string, args ...any) error {
 		}
 	}
 	return fmt.Errorf("couldn't execute command %s on yugabytedb control plane db. error: %w", cmd, err)
+}
+
+// Keyed by the event type of controlPlane.UpdateCDCEventCountsEvent.
+var cdcCountsStreams = map[string]struct{ dbRole, direction string }{
+	"EXPORT CHANGES": {"source", "export"},
+	"IMPORT CHANGES": {"target", "import"},
+}
+
+func cdcCountsFromEvent(event *controlPlane.UpdateCDCEventCountsEvent) TableCDCCounts {
+	return TableCDCCounts{
+		MigrationUUID: event.MigrationUUID,
+		EventType:     event.EventType,
+		SchemaName:    strings.Join(event.SchemaNames, "|"),
+		TableName:     event.TableName,
+		Inserts:       event.Inserts,
+		Updates:       event.Updates,
+		Deletes:       event.Deletes,
+	}
+}
+
+// cdcCountsStatement upserts only the cdc_* columns and updated_at, so the
+// status and snapshot columns the snapshot path writes are left alone.
+func cdcCountsStatement(countsList []TableCDCCounts) (string, []any, error) {
+	cmd := fmt.Sprintf(`
+		INSERT INTO %s (
+			migration_id, db_role, direction, schema_name, table_name,
+			cdc_inserts, cdc_updates, cdc_deletes, updated_at
+		)
+		SELECT m.migration_id::uuid, m.db_role, m.direction, m.schema_name, m.table_name,
+			m.inserts, m.updates, m.deletes, now()
+		FROM unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::text[], $6::bigint[], $7::bigint[], $8::bigint[])
+			AS m (migration_id, db_role, direction, schema_name, table_name, inserts, updates, deletes)
+		ON CONFLICT (migration_id, db_role, direction, schema_name, table_name)
+		DO UPDATE SET
+			cdc_inserts = EXCLUDED.cdc_inserts,
+			cdc_updates = EXCLUDED.cdc_updates,
+			cdc_deletes = EXCLUDED.cdc_deletes,
+			updated_at = EXCLUDED.updated_at
+	`, QUALIFIED_TABLE_DATA_PROGRESS_TABLE_NAME)
+
+	n := len(countsList)
+	migrationIDs := make([]string, 0, n)
+	dbRoles := make([]string, 0, n)
+	directions := make([]string, 0, n)
+	schemaNames := make([]string, 0, n)
+	tableNames := make([]string, 0, n)
+	inserts := make([]int64, 0, n)
+	updates := make([]int64, 0, n)
+	deletes := make([]int64, 0, n)
+	for _, counts := range countsList {
+		stream, ok := cdcCountsStreams[counts.EventType]
+		if !ok {
+			return "", nil, goerrors.Errorf("unknown CDC counts event type %q for table %s", counts.EventType, counts.TableName)
+		}
+		migrationIDs = append(migrationIDs, counts.MigrationUUID.String())
+		dbRoles = append(dbRoles, stream.dbRole)
+		directions = append(directions, stream.direction)
+		schemaNames = append(schemaNames, counts.SchemaName)
+		tableNames = append(tableNames, counts.TableName)
+		inserts = append(inserts, counts.Inserts)
+		updates = append(updates, counts.Updates)
+		deletes = append(deletes, counts.Deletes)
+	}
+	return cmd, []any{migrationIDs, dbRoles, directions, schemaNames, tableNames, inserts, updates, deletes}, nil
+}
+
+func (cp *YugabyteDB) sendTableCDCCounts(countsList []TableCDCCounts) error {
+	cmd, args, err := cdcCountsStatement(countsList)
+	if err != nil {
+		return err
+	}
+	return cp.exec(cmd, args...)
 }

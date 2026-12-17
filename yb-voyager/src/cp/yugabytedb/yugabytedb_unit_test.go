@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -171,4 +172,57 @@ func TestADroppedDoneEventFailsItsStep(t *testing.T) {
 			assert.NoError(t, held.doneErr, tc.name)
 		}
 	}
+}
+
+func TestCDCCountsStatementSetsOnlyTheCDCColumns(t *testing.T) {
+	id := uuid.New()
+	cmd, args, err := cdcCountsStatement([]TableCDCCounts{
+		{MigrationUUID: id, EventType: "EXPORT CHANGES", SchemaName: "public", TableName: "orders", Inserts: 3, Updates: 2, Deletes: 1},
+		{MigrationUUID: id, EventType: "IMPORT CHANGES", SchemaName: "public", TableName: "orders", Inserts: 1},
+	})
+	require.NoError(t, err)
+
+	insertColumns := regexp.MustCompile(`(?s)INSERT INTO \S+ \((.*?)\)`).FindStringSubmatch(cmd)
+	require.Len(t, insertColumns, 2)
+	assert.Equal(t, []string{"migration_id", "db_role", "direction", "schema_name", "table_name",
+		"cdc_inserts", "cdc_updates", "cdc_deletes", "updated_at"}, splitColumns(insertColumns[1]))
+
+	_, setClause, found := strings.Cut(cmd, "DO UPDATE SET")
+	require.True(t, found)
+	var assigned []string
+	for _, assignment := range strings.Split(setClause, ",") {
+		column, _, _ := strings.Cut(assignment, "=")
+		assigned = append(assigned, strings.TrimSpace(column))
+	}
+	assert.Equal(t, []string{"cdc_inserts", "cdc_updates", "cdc_deletes", "updated_at"}, assigned)
+
+	// names are bound, never spliced
+	assert.NotContains(t, cmd, "orders")
+	assert.Equal(t, []any{
+		[]string{id.String(), id.String()},
+		[]string{"source", "target"},
+		[]string{"export", "import"},
+		[]string{"public", "public"},
+		[]string{"orders", "orders"},
+		[]int64{3, 1},
+		[]int64{2, 0},
+		[]int64{1, 0},
+	}, args)
+}
+
+func splitColumns(list string) []string {
+	var columns []string
+	for _, column := range strings.Split(list, ",") {
+		columns = append(columns, strings.TrimSpace(column))
+	}
+	return columns
+}
+
+func TestCDCCountsStatementRejectsAnUnknownStream(t *testing.T) {
+	_, _, err := cdcCountsStatement([]TableCDCCounts{{EventType: "EXPORT DATA", TableName: "orders"}})
+	assert.ErrorContains(t, err, `unknown CDC counts event type "EXPORT DATA"`)
+}
+
+func TestYugabyteDBWantsCDCEventCounts(t *testing.T) {
+	assert.True(t, (&YugabyteDB{}).WantsCDCEventCounts())
 }
