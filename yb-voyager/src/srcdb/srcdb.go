@@ -95,6 +95,8 @@ func newSourceDB(source *Source) SourceDB {
 		return newPostgreSQL(source)
 	case "yugabytedb":
 		return newYugabyteDB(source)
+	case "yugabytedb-amp":
+		return newYugabyteDBAmp(source)
 	case "mysql":
 		return newMySQL(source)
 	case "oracle":
