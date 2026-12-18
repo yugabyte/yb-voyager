@@ -77,7 +77,9 @@ type TestConfig struct {
 	SchemaNames          []string
 	SchemaSQL            []string // CREATE statements
 	SourceSetupSchemaSQL []string // ALTER REPLICA IDENTITY statements
-	InitialDataSQL       []string // INSERT statements
+	// SkipTargetSchemaSetup leaves the target empty so that the test creates it with export schema and import schema.
+	SkipTargetSchemaSetup bool
+	InitialDataSQL        []string // INSERT statements
 
 	SourceDeltaSQL []string // I/U/D statements
 	TargetDeltaSQL []string // I/U/D statements
@@ -85,8 +87,13 @@ type TestConfig struct {
 	CleanupSQL []string // DROP statements
 }
 
+type databaseManager interface {
+	CreateDatabase(dbName string) error
+	DropDatabase(dbName string) error
+}
+
 type ContainerConfig struct {
-	Type         string // "postgresql", "yugabytedb", etc.
+	Type         string // "postgresql", "yugabytedb", "yugabytedb-amp" (fake AMP), etc.
 	ForLive      bool   // Whether to configure for live migration
 	DatabaseName string // Database name to use for the container
 	// MTLS, when set, uses a dedicated container that accepts only client-certificate TLS.
@@ -155,8 +162,11 @@ func (lm *LiveMigrationTest) SetupContainers(ctx context.Context) error {
 		}
 	}
 	if lm.config.TargetDB.Type != "" && lm.config.TargetDB.DatabaseName != "" {
-		yb := lm.targetContainer.(*testcontainers.YugabyteDBContainer)
-		err := yb.CreateDatabase(lm.config.TargetDB.DatabaseName)
+		target, ok := lm.targetContainer.(databaseManager)
+		if !ok {
+			return goerrors.Errorf("target container %T cannot create databases", lm.targetContainer)
+		}
+		err := target.CreateDatabase(lm.config.TargetDB.DatabaseName)
 		if err != nil {
 			return goerrors.Errorf("failed to create target database: %w", err)
 		}
@@ -178,7 +188,7 @@ func (lm *LiveMigrationTest) SetupSchema() error {
 	// Execute schema SQL on source and target
 	lm.sourceContainer.ExecuteSqlsOnDB(lm.config.SourceDB.DatabaseName, lm.config.SchemaSQL...)
 	lm.sourceContainer.ExecuteSqlsOnDB(lm.config.SourceDB.DatabaseName, lm.config.SourceSetupSchemaSQL...)
-	if lm.targetContainer != nil {
+	if lm.targetContainer != nil && !lm.config.SkipTargetSchemaSetup {
 		lm.targetContainer.ExecuteSqlsOnDB(lm.config.TargetDB.DatabaseName, lm.config.SchemaSQL...)
 	}
 	if lm.sourceReplicaContainer != nil {
@@ -248,9 +258,8 @@ func (lm *LiveMigrationTest) Cleanup() {
 			lm.t.Logf("failed to drop source database: %v", err)
 		}
 	}
-	if lm.config.TargetDB.Type != "" && lm.config.TargetDB.DatabaseName != "" {
-		yb := lm.targetContainer.(*testcontainers.YugabyteDBContainer)
-		err := yb.DropDatabase(lm.config.TargetDB.DatabaseName)
+	if target, ok := lm.targetContainer.(databaseManager); ok && lm.config.TargetDB.DatabaseName != "" {
+		err := target.DropDatabase(lm.config.TargetDB.DatabaseName)
 		if err != nil {
 			lm.t.Logf("failed to drop target database: %v", err)
 		}
