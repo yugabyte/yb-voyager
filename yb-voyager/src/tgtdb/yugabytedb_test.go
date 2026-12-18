@@ -1189,6 +1189,10 @@ func TestYugabyteIdentityColumnsDisableEnableCycle(t *testing.T) {
 	assert.Equal(t, constants.IDENTITY_GENERATION_ALWAYS, table2TypesFinal["id2"])
 }
 
+func TestYugabyteIdentityColumnQuoting(t *testing.T) {
+	testIdentityColumnQuoting(t, testYugabyteDBTarget, YUGABYTEDB)
+}
+
 func TestYugabyteAlterActionMultipleColumns_IdentityAlways(t *testing.T) {
 	// Initialize connection pool used by the functions to be tested
 	yb := testYugabyteDBTarget.TargetDB.(*TargetYugabyteDB)

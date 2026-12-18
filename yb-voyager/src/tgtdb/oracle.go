@@ -757,7 +757,7 @@ func (tdb *TargetOracleDB) alterColumns(tableColumnsMap *utils.StructMap[sqlname
 	return tableColumnsMap.IterKV(func(table sqlname.NameTuple, columns []string) (bool, error) {
 		for _, column := range columns {
 			// LIMIT VALUE - ensures that start it is set to the current value of the sequence
-			query := fmt.Sprintf(`ALTER TABLE %s MODIFY %s %s`, table.ForUserQuery(), column, alterAction)
+			query := fmt.Sprintf(`ALTER TABLE %s MODIFY %s %s`, table.ForUserQuery(), sqlname.QuoteRawCatalogIdentifier(column), alterAction)
 			err := tdb.WithConnFromPool(func(conn *sql.Conn) (bool, error) {
 				_, err := conn.ExecContext(context.Background(), query)
 				if err != nil {

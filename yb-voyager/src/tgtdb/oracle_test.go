@@ -1,4 +1,5 @@
 //go:build integration
+
 /*
 Copyright (c) YugabyteDB, Inc.
 
@@ -82,6 +83,39 @@ func TestOracleIdentityColumnsDisableEnableCycle(t *testing.T) {
 	tableTypesFinal, err := getOracleIdentityColumnTypes(db, schemaName, "TEST_TABLE1", []string{"ID"})
 	require.NoError(t, err)
 	assert.Equal(t, constants.IDENTITY_GENERATION_ALWAYS, tableTypesFinal["ID"])
+}
+
+func TestOracleIdentityColumnQuoting(t *testing.T) {
+	oracle := testOracleTarget.TargetDB.(*TargetOracleDB)
+	require.NoError(t, oracle.InitConnPool())
+
+	const table = "TEST_IDENTITY_COLUMN_QUOTING"
+	const column = "MyId"
+	schema := oracle.tconf.Schemas[0].Unquoted
+	objectName := sqlname.NewObjectName(constants.ORACLE, schema, schema, table)
+	tableName := sqlname.NameTuple{CurrentName: objectName, TargetName: objectName}
+
+	_, err := oracle.Exec(fmt.Sprintf(`CREATE TABLE %s ("MyId" NUMBER GENERATED ALWAYS AS IDENTITY)`, tableName.ForUserQuery()))
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, err := oracle.Exec("DROP TABLE " + tableName.ForUserQuery() + " PURGE")
+		assert.NoError(t, err)
+	})
+
+	checkGeneration := func(generation string) *utils.StructMap[sqlname.NameTuple, []string] {
+		columnsByTable, err := oracle.GetIdentityColumnNamesForTables([]sqlname.NameTuple{tableName}, generation)
+		require.NoError(t, err)
+		columns, ok := columnsByTable.Get(tableName)
+		require.True(t, ok, "expected %s identity columns", generation)
+		require.Equal(t, []string{column}, columns)
+		return columnsByTable
+	}
+
+	alwaysColumns := checkGeneration(constants.IDENTITY_GENERATION_ALWAYS)
+	require.NoError(t, oracle.DisableGeneratedAlwaysAsIdentityColumns(alwaysColumns))
+	checkGeneration(constants.IDENTITY_GENERATION_BY_DEFAULT)
+	require.NoError(t, oracle.EnableGeneratedAlwaysAsIdentityColumns(alwaysColumns))
+	checkGeneration(constants.IDENTITY_GENERATION_ALWAYS)
 }
 
 func TestOracleGetIdentityColumnNamesForTables(t *testing.T) {

@@ -1908,7 +1908,7 @@ func (yb *TargetYugabyteDB) alterColumns(tableColumnsMap *utils.StructMap[sqlnam
 		// Build comma-separated ALTER COLUMN clauses for all columns in the table
 		var alterClauses []string
 		for _, column := range columns {
-			alterClauses = append(alterClauses, fmt.Sprintf("ALTER COLUMN %s %s", column, alterAction))
+			alterClauses = append(alterClauses, fmt.Sprintf("ALTER COLUMN %s %s", sqlname.QuoteRawCatalogIdentifier(column), alterAction))
 		}
 
 		/*
