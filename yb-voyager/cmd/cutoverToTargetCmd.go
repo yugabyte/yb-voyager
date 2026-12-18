@@ -48,6 +48,13 @@ const cutoverPreCheckSchemaDrift = "schema_drift"
 
 var cutoverToTargetPreChecks = []string{cutoverPreCheckSchemaDrift}
 
+func checkTargetDBTypeKnownForCutover(msr *metadb.MigrationStatusRecord, prepareForFallBack bool) error {
+	if (prepareForFallBack || msr.FallForwardEnabled) && msr.TargetDBConf == nil {
+		return goerrors.Errorf("start 'import data' before initiating cutover to target with fall-back or fall-forward: the target database type is not known yet")
+	}
+	return nil
+}
+
 // validateYBVersionForLogicalConnector checks if the YugabyteDB version is greater than minSupportedLogicalConnectorVersion¯
 // Logical connector is only supported in YugabyteDB versions greater than minSupportedLogicalConnectorVersion
 func validateYBVersionForLogicalConnector(tconf *tgtdb.TargetConf) error {
@@ -146,13 +153,17 @@ var cutoverToTargetCmd = &cobra.Command{
 			utils.ErrExit("failed to get migration UUID: %w", err)
 		}
 		sendCutoverInitiateStartedEventUnlessRequested(msr)
-		// yb-amp supports plain live migration only. Fall-back / fall-forward
-		// require streaming changes *out of* the target via YugabyteDB CDC, which
-		// a yb-amp compute does not provide. Fail fast with a clear message.
-		//lint:ignore SA5011 utils.ErrExit always exits
-		if msr.TargetDBConf != nil && msr.TargetDBConf.TargetDBType == YUGABYTEDB_AMP {
-			if bool(prepareForFallBack) || msr.FallForwardEnabled {
-				utils.ErrExit("fall-back / fall-forward are not supported for --target-db-type %s (yb-amp cannot stream changes out via YugabyteDB CDC). Use plain live migration: re-run cutover with --prepare-for-fall-back no", YUGABYTEDB_AMP)
+		err = checkTargetDBTypeKnownForCutover(msr, bool(prepareForFallBack))
+		if err != nil {
+			utils.ErrExit("%w", err)
+		}
+		isAmpTarget := isYugabyteDBAmpTarget(msr)
+		if isAmpTarget {
+			if msr.FallForwardEnabled {
+				utils.ErrExit("fall-forward is not supported for --target-db-type %s", YUGABYTEDB_AMP)
+			}
+			if useYBgRPCConnector {
+				utils.ErrExit("--use-yb-grpc-connector (use-yb-grpc-connector in the config file) is not applicable for --target-db-type %s: fall-back streams changes from it with the PostgreSQL connector", YUGABYTEDB_AMP)
 			}
 		}
 		if !msr.FallForwardEnabled {
@@ -175,16 +186,16 @@ var cutoverToTargetCmd = &cobra.Command{
 				log.Infof("Migration workflow opted is live migration with fall-forward.")
 			}
 
-			// Validate YugabyteDB version for logical connector
-			if !useYBgRPCConnector {
+			switch {
+			case isAmpTarget:
+				utils.PrintAndLog("Using PostgreSQL connector for export data from target")
+			case bool(useYBgRPCConnector):
+				utils.PrintAndLog("Using YB gRPC connector for export data from target")
+			default:
 				err = validateYBVersionForLogicalConnector(msr.TargetDBConf)
 				if err != nil {
 					utils.ErrExit("%w", err)
 				}
-			}
-			if useYBgRPCConnector {
-				utils.PrintAndLog("Using YB gRPC connector for export data from target")
-			} else {
 				utils.PrintAndLog("Using YB Logical Replication connector for export data from target")
 			}
 		} else {
@@ -341,7 +352,8 @@ func init() {
 		`Applicable to Fall-forward/fall-back workflows where it is required to export changes from YugabyteDB during 'export data from target'. YugabyteDB provides two types of CDC (Change Data Capture) connectors:
 Logical Connector(GA): It does not require access to internal ports. It is recommended for all deployments unless the version is less than 2024.1.1.
 gRPC Connector: Requires direct access to the cluster's internal ports—specifically, TServer (9100) and Master (7100). This connector is suitable for deployments where these ports are accessible.
-If set to true, workflow will use the gRPC connector. Otherwise, the logical connector (supported in YugabyteDB versions 2024.1.1+) is used.`)
+If set to true, workflow will use the gRPC connector. Otherwise, the logical connector (supported in YugabyteDB versions 2024.1.1+) is used.
+Not applicable for --target-db-type yugabytedb-amp.`)
 	cutoverToTargetCmd.Flags().String("source-db-password", "",
 		"source password for the schema drift pre-check. Host, port, user, database and schemas come from the migration. Alternatively, you can also specify the password by setting the environment variable SOURCE_DB_PASSWORD. If you don't provide a password via the CLI, yb-voyager will prompt you at runtime for a password. If the password contains special characters that are interpreted by the shell (for example, # and $), enclose the password in single quotes.")
 	cutoverToTargetCmd.Flags().StringVar(&skipCutoverPreChecks, "skip-pre-checks", "",

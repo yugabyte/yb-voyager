@@ -591,6 +591,7 @@ initiate-cutover-to-target:
   ### Logical Connector(GA): It does not require access to internal ports. It is recommended for all deployments unless the version is less than 2024.1.1.
   ### gRPC Connector: Requires direct access to the cluster's internal ports—specifically, TServer (9100) and Master (7100). This connector is suitable for deployments where these ports are accessible.
   ### If set to true, workflow will use the gRPC connector. Otherwise, the logical connector (GA) (supported in YugabyteDB versions 2024.1.1+) is used.
+  ### Not applicable for target-db-type yugabytedb-amp.
   ### Accepted values (true, false, yes, no, 0, 1) 
   ### Default - false
   # use-yb-grpc-connector: false

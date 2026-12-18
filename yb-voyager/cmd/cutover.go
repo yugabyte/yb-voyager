@@ -81,6 +81,9 @@ func InitiateCutover(dbRole string, prepareforFallback bool, useYBgRPCConnector 
 		return false, fmt.Errorf("failed to get migration status record: %w", err)
 	}
 	if restartSourceToTargetNextIteration {
+		if isYugabyteDBAmpTarget(msr) {
+			return false, goerrors.Errorf("--restart-data-migration-source-target is not supported for --target-db-type %s", YUGABYTEDB_AMP)
+		}
 		if !iterativeCutoverSupported(msr) {
 			return false, goerrors.Errorf("iterative live migration is not supported for this migration")
 		}
@@ -131,7 +134,11 @@ func InitiateCutover(dbRole string, prepareforFallback bool, useYBgRPCConnector 
 }
 
 func iterativeCutoverSupported(msr *metadb.MigrationStatusRecord) bool {
-	return msr.FallbackEnabled && msr.SourceDBConf.DBType == POSTGRESQL
+	return msr.FallbackEnabled && msr.SourceDBConf.DBType == POSTGRESQL && !isYugabyteDBAmpTarget(msr)
+}
+
+func isYugabyteDBAmpTarget(msr *metadb.MigrationStatusRecord) bool {
+	return msr.TargetDBConf != nil && msr.TargetDBConf.TargetDBType == YUGABYTEDB_AMP
 }
 
 func initializeNextIteration() error {
