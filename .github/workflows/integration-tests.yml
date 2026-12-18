@@ -17,8 +17,17 @@ jobs:
     needs: [prepare-versions]
     strategy:
       fail-fast: false
-      matrix: 
-        test-tags: [integration_voyager_command, integration, integration_live_migration, integration_live_migration_with_failpoint] 
+      matrix:
+        # The live-migration tags run their tests split across shards, each on its own runner with
+        # its own containers: on one runner they took ~31 min and timed out under contention.
+        include:
+          - { test-tags: integration_voyager_command, shard: 1, total-shards: 1 }
+          - { test-tags: integration, shard: 1, total-shards: 1 }
+          - { test-tags: integration_live_migration, shard: 1, total-shards: 3 }
+          - { test-tags: integration_live_migration, shard: 2, total-shards: 3 }
+          - { test-tags: integration_live_migration, shard: 3, total-shards: 3 }
+          - { test-tags: integration_live_migration_with_failpoint, shard: 1, total-shards: 2 }
+          - { test-tags: integration_live_migration_with_failpoint, shard: 2, total-shards: 2 }
 
     runs-on: ubuntu-22.04
 
@@ -132,16 +141,29 @@ jobs:
 
     # Note: Some voyager_command related go tests use a voyager binary to call voyager commands
     # Hence its important to ensure the voyager binary built is using the changes in the PR branch - `./install-yb-voyager --install-from-local-source`
-    - name: Run Integration Tests (${{ matrix.test-tags }})
+    - name: Run Integration Tests (${{ matrix.test-tags }}, shard ${{ matrix.shard }}/${{ matrix.total-shards }})
       env: 
         YB_VERSION: ${{ needs.prepare-versions.outputs.yb_latest_stable }}
         PG_VERSION: "17"
         ORACLE_VERSION: "21"
         MYSQL_VERSION: "8.4"
+        TEST_TAGS: ${{ matrix.test-tags }}
+        SHARD: ${{ matrix.shard }}
+        TOTAL_SHARDS: ${{ matrix.total-shards }}
       run: |
         set -euo pipefail
         cd yb-voyager
-        go test -json -v ./... -tags ${{ matrix.test-tags }} -timeout 50m -parallel 6 2>/tmp/gotest-stderr.log | tee /tmp/gotest.log | gotestfmt
+        run_regex=""
+        if [ "$TOTAL_SHARDS" -gt 1 ]; then
+          # Round-robin over the sorted top-level test names keeps the shards balanced without a
+          # duration file to maintain, and picks up new tests automatically.
+          go test -list '.*' -tags "$TEST_TAGS" ./... | grep -E '^Test' | sort -u > /tmp/all-tests.txt
+          awk -v shard="$SHARD" -v total="$TOTAL_SHARDS" '(NR - 1) % total == shard - 1' /tmp/all-tests.txt > /tmp/shard-tests.txt
+          echo "Shard $SHARD/$TOTAL_SHARDS runs $(wc -l < /tmp/shard-tests.txt) of $(wc -l < /tmp/all-tests.txt) tests:"
+          cat /tmp/shard-tests.txt
+          run_regex="^($(paste -sd '|' /tmp/shard-tests.txt))\$"
+        fi
+        go test -json -v ./... -tags "$TEST_TAGS" -run "$run_regex" -timeout 50m -parallel 6 2>/tmp/gotest-stderr.log | tee /tmp/gotest.log | gotestfmt
         if [ -s /tmp/gotest-stderr.log ]; then
           echo "::group::stderr output (docker/testcontainer logs)"
           cat /tmp/gotest-stderr.log
@@ -159,8 +181,11 @@ jobs:
       if: failure()
       uses: actions/upload-artifact@v4
       with:
-        name: test-log-${{ matrix.test-tags }}
+        name: test-log-${{ matrix.test-tags }}-shard-${{ matrix.shard }}
+        # Live-migration tests keep the export dir of a failed test; its logs/ holds the voyager
+        # and Debezium logs needed to tell a stuck stream from a slow one.
         path: |
           /tmp/gotest.log
           /tmp/gotest-stderr.log
+          /tmp/yb-voyager-export*/logs/
         retention-days: 7
