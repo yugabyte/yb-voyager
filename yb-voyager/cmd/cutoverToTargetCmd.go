@@ -48,8 +48,6 @@ const cutoverPreCheckSchemaDrift = "schema_drift"
 
 var cutoverToTargetPreChecks = []string{cutoverPreCheckSchemaDrift}
 
-// validateYBVersionForLogicalConnector checks if the YugabyteDB version is greater than minSupportedLogicalConnectorVersion¯
-// Logical connector is only supported in YugabyteDB versions greater than minSupportedLogicalConnectorVersion
 func checkTargetDBTypeKnownForCutover(msr *metadb.MigrationStatusRecord, prepareForFallBack bool) error {
 	if (prepareForFallBack || msr.FallForwardEnabled) && msr.TargetDBConf == nil {
 		return goerrors.Errorf("start 'import data' before initiating cutover to target with fall-back or fall-forward: the target database type is not known yet")
@@ -57,6 +55,8 @@ func checkTargetDBTypeKnownForCutover(msr *metadb.MigrationStatusRecord, prepare
 	return nil
 }
 
+// validateYBVersionForLogicalConnector checks if the YugabyteDB version is greater than minSupportedLogicalConnectorVersion¯
+// Logical connector is only supported in YugabyteDB versions greater than minSupportedLogicalConnectorVersion
 func validateYBVersionForLogicalConnector(tconf *tgtdb.TargetConf) error {
 	if tconf == nil {
 		return goerrors.Errorf("target database configuration is not available")
