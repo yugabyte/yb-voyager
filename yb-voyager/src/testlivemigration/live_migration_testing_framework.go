@@ -721,16 +721,21 @@ func (lm *LiveMigrationTest) ResumeExportData(async bool) error {
 
 // InitiateCutover initiates cutover to target
 func (lm *LiveMigrationTest) InitiateCutoverToTarget(prepareForFallback bool, extraArgs map[string]string) error {
-	return lm.initiateCutoverToTarget(prepareForFallback, extraArgs, false)
+	return lm.initiateCutoverToTarget(prepareForFallback, extraArgs, false, nil)
+}
+
+// InitiateCutoverToTargetWithEnv runs cutover with additional environment variables.
+func (lm *LiveMigrationTest) InitiateCutoverToTargetWithEnv(prepareForFallback bool, extraArgs map[string]string, env []string) error {
+	return lm.initiateCutoverToTarget(prepareForFallback, extraArgs, false, env)
 }
 
 // InitiateCutoverToTargetPipingYes runs cutover without --yes and pipes "y" to every
 // prompt, so no terminal is attached.
 func (lm *LiveMigrationTest) InitiateCutoverToTargetPipingYes(prepareForFallback bool, extraArgs map[string]string) error {
-	return lm.initiateCutoverToTarget(prepareForFallback, extraArgs, true)
+	return lm.initiateCutoverToTarget(prepareForFallback, extraArgs, true, nil)
 }
 
-func (lm *LiveMigrationTest) initiateCutoverToTarget(prepareForFallback bool, extraArgs map[string]string, pipeYes bool) error {
+func (lm *LiveMigrationTest) initiateCutoverToTarget(prepareForFallback bool, extraArgs map[string]string, pipeYes bool, env []string) error {
 	lm.t.Logf("Initiating cutover to target")
 	args := []string{
 		"--export-dir", lm.exportDir,
@@ -748,7 +753,7 @@ func (lm *LiveMigrationTest) initiateCutoverToTarget(prepareForFallback bool, ex
 	// The schema drift pre-check connects to the source.
 	lm.cutoverToTargetCmd = testutils.NewVoyagerCommandRunner(nil, "initiate cutover to target", args, nil, false).WithEnv(
 		fmt.Sprintf("SOURCE_DB_PASSWORD=%s", lm.sourceContainer.GetConfig().Password),
-	).WithT(lm.t)
+	).WithEnv(env...).WithT(lm.t)
 	if pipeYes {
 		lm.cutoverToTargetCmd.WithStdin(strings.NewReader(strings.Repeat("y\n", 5)))
 	}
@@ -954,6 +959,11 @@ func (lm *LiveMigrationTest) GetImportToSourceCommandStderr() string {
 }
 
 func (lm *LiveMigrationTest) EndMigration(extraArgs map[string]string, withBackup bool) error {
+	return lm.EndMigrationWithEnv(extraArgs, withBackup, nil)
+}
+
+// EndMigrationWithEnv runs end migration with additional environment variables.
+func (lm *LiveMigrationTest) EndMigrationWithEnv(extraArgs map[string]string, withBackup bool, env []string) error {
 	lm.t.Logf("Ending migration")
 	if withBackup {
 		lm.backupDir = testutils.CreateBackupDir(lm.t)
@@ -985,7 +995,7 @@ func (lm *LiveMigrationTest) EndMigration(extraArgs map[string]string, withBacku
 	cutoverCmd := testutils.NewVoyagerCommandRunner(nil, "end migration", args, nil, false).WithEnv(
 		fmt.Sprintf("SOURCE_DB_PASSWORD=%s", lm.sourceContainer.GetConfig().Password),
 		fmt.Sprintf("TARGET_DB_PASSWORD=%s", lm.targetContainer.GetConfig().Password),
-	).WithT(lm.t)
+	).WithEnv(env...).WithT(lm.t)
 	err := cutoverCmd.Run()
 	if err != nil {
 		return goerrors.Errorf("failed to initiate cutover: %w", err)

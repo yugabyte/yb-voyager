@@ -32,49 +32,11 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp"
+	"github.com/yugabyte/yb-voyager/yb-voyager/src/cp/yugabytedb/cptest"
 
 	testcontainers "github.com/yugabyte/yb-voyager/yb-voyager/test/containers"
 	testutils "github.com/yugabyte/yb-voyager/yb-voyager/test/utils"
 )
-
-// stepClaimSchemaDDL is what the platform adds for step claiming. Voyager
-// never creates it, so the test does.
-var stepClaimSchemaDDL = []string{
-	`CREATE TABLE voyager_core.operation (
-		id              uuid PRIMARY KEY,
-		migration_id    uuid,
-		sequence_id     bigint,
-		issued_by       text,
-		name            text,
-		config          jsonb,
-		idempotency_key text,
-		created_at      timestamptz DEFAULT now()
-	)`,
-	`CREATE TABLE voyager_core.operation_step (
-		id           bigserial PRIMARY KEY,
-		operation_id uuid,
-		step         text,
-		ordinal      int,
-		UNIQUE (operation_id, step)
-	)`,
-	`CREATE TABLE voyager_core.step_execution (
-		id                bigserial PRIMARY KEY,
-		migration_id      uuid NOT NULL,
-		operation_step_id bigint NOT NULL,
-		step              text NOT NULL,
-		executor_ref      jsonb,
-		started_at        timestamptz DEFAULT now(),
-		last_heartbeat_at timestamptz DEFAULT now(),
-		status            text DEFAULT 'running' CHECK (status IN ('running','succeeded','failed','stopped')),
-		reason            text,
-		error_message     text,
-		finished_at       timestamptz
-	)`,
-	`CREATE UNIQUE INDEX one_running_per_step ON voyager_core.step_execution (migration_id, step) WHERE status = 'running'`,
-	`ALTER TABLE voyager_core.migration_state ADD COLUMN step_execution_id bigint`,
-	`ALTER TABLE voyager_core.metadata ADD COLUMN step_execution_id bigint`,
-	`ALTER TABLE voyager_core.table_data_progress ADD COLUMN step_execution_id bigint`,
-}
 
 func TestStepClaiming(t *testing.T) {
 	ctx := context.Background()
@@ -108,7 +70,7 @@ func TestStepClaiming(t *testing.T) {
 	t.Setenv(STEP_EXECUTION_ID_ENV_VAR, "")
 	t.Setenv(EXECUTOR_REF_ENV_VAR, "")
 
-	for _, ddl := range controlPlaneSchemaDDL {
+	for _, ddl := range cptest.ControlPlaneSchemaDDL {
 		_, err = db.Exec(ddl)
 		require.NoError(t, err, ddl)
 	}
@@ -217,7 +179,7 @@ func TestStepClaiming(t *testing.T) {
 		assert.ErrorContains(t, New(t.TempDir()).Init(), "table voyager_core.operation does not exist")
 	})
 
-	for _, ddl := range stepClaimSchemaDDL {
+	for _, ddl := range cptest.StepClaimSchemaDDL {
 		_, err = db.Exec(ddl)
 		require.NoError(t, err, ddl)
 	}
