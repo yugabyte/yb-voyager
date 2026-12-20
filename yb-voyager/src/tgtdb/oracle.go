@@ -631,6 +631,10 @@ func (tdb *TargetOracleDB) ExecuteBatch(migrationUUID uuid.UUID, batch *EventBat
 	return nil
 }
 
+func (ora *TargetOracleDB) GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
+	panic("not implemented")
+}
+
 func (tdb *TargetOracleDB) InitConnPool() error {
 	if tdb.tconf.Parallelism == 0 {
 		tdb.tconf.Parallelism = 16

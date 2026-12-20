@@ -744,6 +744,10 @@ func (pg *TargetPostgreSQL) GetNonEmptyTables(tables []sqlname.NameTuple) []sqln
 	return result
 }
 
+func (pg *TargetPostgreSQL) GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
+	panic("not implemented")
+}
+
 func (pg *TargetPostgreSQL) TruncateTables(tables []sqlname.NameTuple) error {
 	tableNames := lo.Map(tables, func(nt sqlname.NameTuple, _ int) string {
 		return nt.ForUserQuery()
