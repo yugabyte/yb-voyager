@@ -128,7 +128,7 @@ jobs:
           ./migtests/scripts/yugabytedb/create_yb_user
 
       # Not run here, because their checks expect YugabyteDB results (until AMP-specific expectations are added):
-      # the sample-schema tests (expected_failed.sql of DDL YugabyteDB rejects), multiple-schemas (YugabyteDB
+      # the sample-schema tests (expected_failed.sql of DDL YugabyteDB rejects), live multiple-schemas (YugabyteDB
       # extension list), misc-objects-2 and hasura-ecommerce (YugabyteDB version gates), and
       # case-sensitivity-single-table (export only). Fall-forward and the gRPC connector are refused for AMP.
 
@@ -208,6 +208,10 @@ jobs:
         if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
         run: migtests/scripts/live-migration-run-test.sh pg/case-sensitivity-reserved-words --run-via-config-file
 
+      - name: "TEST: pg-basic-public-live-migration-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-run-test.sh pg/basic-public-live-test --run-via-config-file
+
       - name: "TEST: pg-basic-non-public-live-migration-test"
         if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
         run: migtests/scripts/live-migration-run-test.sh pg/basic-non-public-live-test --run-via-config-file
@@ -223,3 +227,23 @@ jobs:
       - name: "TEST: pg-datatypes-fall-back-test"
         if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
         run: migtests/scripts/live-migration-fallb-run-test.sh pg/datatypes --run-via-config-file
+
+      - name: "TEST: pg-basic-public-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/basic-public-live-test --run-via-config-file
+
+      - name: "TEST: pg-basic-non-public-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/basic-non-public-live-test --run-via-config-file
+
+      - name: "TEST: pg-multiple-schemas-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: EXPORT_TABLE_LIST="ext_test,tt,audit,recipients,session_log,schema2.ext_test,schema2.tt,schema2.audit,schema2.recipients,schema2.session_log" migtests/scripts/live-migration-fallb-run-test.sh pg/multiple-schemas --run-via-config-file
+
+      - name: "TEST: pg-unique-key-conflicts-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/unique-key-conflicts-test --run-via-config-file
+
+      - name: "TEST: pg-partitions-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/partitions --run-via-config-file
