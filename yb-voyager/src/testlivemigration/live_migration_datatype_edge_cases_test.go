@@ -3852,13 +3852,13 @@ func getDatatypeEdgeCasesTestConfig(dbName string) *TestConfig {
 			);`,
 
 			`UPDATE test_schema.decimal_edge_cases
-			SET decimal_large = 999999999.999999999,
-				decimal_negative = -1000.001
+			SET decimal_large = 888888888.888888888,
+				decimal_negative = -2000.002
 			WHERE id = 1;`,
 
 			`UPDATE test_schema.decimal_edge_cases
-			SET decimal_high_precision = 0.123456789012345,
-				decimal_scientific = 3.1415926000
+			SET decimal_high_precision = 0.987654321098765,
+				decimal_scientific = 2.7182818000
 			WHERE id = 2;`,
 
 			`UPDATE test_schema.decimal_edge_cases
