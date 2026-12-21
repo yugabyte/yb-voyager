@@ -50,10 +50,12 @@ var hotspotsOnDateIndexes = issue.Issue{
 	MinimumVersionsFixedInTP: map[string]*ybversion.YBVersion{
 		ybversion.SERIES_2025_2: ybversion.V2025_2_1_0,
 		ybversion.SERIES_2026_1: ybversion.V2026_1_0_0,
+		ybversion.SERIES_2026_2: ybversion.V2026_2_0_0,
 	},
 	MinimumVersionsFixedInEA: map[string]*ybversion.YBVersion{
 		ybversion.SERIES_2025_2: ybversion.V2025_2_2_0,
 		ybversion.SERIES_2026_1: ybversion.V2026_1_0_0,
+		ybversion.SERIES_2026_2: ybversion.V2026_2_0_0,
 	},
 	EnablingFlags: []string{"yb_enable_derived_saops=true", "yb_max_saop_merge_streams=64"},
 }
@@ -116,10 +118,12 @@ var hotspotsOnTimestampIndexes = issue.Issue{
 	MinimumVersionsFixedInTP: map[string]*ybversion.YBVersion{
 		ybversion.SERIES_2025_2: ybversion.V2025_2_1_0,
 		ybversion.SERIES_2026_1: ybversion.V2026_1_0_0,
+		ybversion.SERIES_2026_2: ybversion.V2026_2_0_0,
 	},
 	MinimumVersionsFixedInEA: map[string]*ybversion.YBVersion{
 		ybversion.SERIES_2025_2: ybversion.V2025_2_2_0,
 		ybversion.SERIES_2026_1: ybversion.V2026_1_0_0,
+		ybversion.SERIES_2026_2: ybversion.V2026_2_0_0,
 	},
 	EnablingFlags: []string{"yb_enable_derived_saops=true", "yb_max_saop_merge_streams=64"},
 }

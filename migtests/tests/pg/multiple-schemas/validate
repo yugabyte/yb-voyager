@@ -202,6 +202,9 @@ def migration_completed_checks(tgt):
 			expectedExtensions.extend(["anon", "dummy_seclabel", "documentdb", "documentdb_core",
 				"documentdb_distributed", "documentdb_extended_rum", "xml2"])
 
+		if Version(threeDotVersion) >= Version("2026.2"):
+			expectedExtensions.extend(["pg_documentdb_gw_host", "pg_duckdb"])
+
 		for extension in expectedExtensions:
 			assert extension in extensions, f"expected extension is not reported: {extension}"
 
