@@ -134,12 +134,7 @@ main() {
 	tail -20 ${EXPORT_DIR}/reports/schema_analysis_report.json
 
 	step "Create target database."
-	ysql_terminate_and_drop_database "${TARGET_DB_NAME}"
-	if [ "${SOURCE_DB_TYPE}" = "postgresql" ] || [ "${SOURCE_DB_TYPE}" = "oracle" ]; then
-		run_ysql yugabyte "CREATE DATABASE \"${TARGET_DB_NAME}\" with COLOCATION=TRUE"
-	else
-		run_ysql yugabyte "CREATE DATABASE \"${TARGET_DB_NAME}\""
-	fi
+	create_target_database
 
 	step "Import schema."
 	import_schema
@@ -247,7 +242,8 @@ main() {
 	verify_report ${expected_file} ${actual_file}
 
 	step "Run performance comparison."
-	if [ "${SOURCE_DB_TYPE}" = "postgresql" ]; then
+	# compare-performance refuses any target other than YugabyteDB.
+	if [ "${SOURCE_DB_TYPE}" = "postgresql" ] && ! target_is_yugabytedb_amp; then
 		compare_performance || {
 			cat_log_file "yb-voyager-compare-performance.log"
 		}

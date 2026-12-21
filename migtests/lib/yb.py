@@ -85,6 +85,9 @@ def new_source_db():
 		env["SOURCE_DB_NAME"])
 
 def verify_colocation(tgt, source_db_type):
+	if os.getenv("TARGET_DB_TYPE") == "yugabytedb-amp":
+		print("Skipping the colocation check: yb-amp has no colocation")
+		return
 	print("Verifying the colocation of the tables")
 	export_dir = os.getenv("EXPORT_DIR", "export-dir")
 	json_file = f"{export_dir}/assessment/reports/migration_assessment_report.json"

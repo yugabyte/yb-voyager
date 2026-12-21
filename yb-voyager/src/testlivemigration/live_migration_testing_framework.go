@@ -29,6 +29,7 @@ import (
 	"time"
 
 	goerrors "github.com/go-errors/errors"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/require"
 
 	"github.com/yugabyte/yb-voyager/yb-voyager/cmd"
@@ -77,7 +78,9 @@ type TestConfig struct {
 	SchemaNames          []string
 	SchemaSQL            []string // CREATE statements
 	SourceSetupSchemaSQL []string // ALTER REPLICA IDENTITY statements
-	InitialDataSQL       []string // INSERT statements
+	// SkipTargetSchemaSetup leaves the target empty so that the test creates it with export schema and import schema.
+	SkipTargetSchemaSetup bool
+	InitialDataSQL        []string // INSERT statements
 
 	SourceDeltaSQL []string // I/U/D statements
 	TargetDeltaSQL []string // I/U/D statements
@@ -85,8 +88,13 @@ type TestConfig struct {
 	CleanupSQL []string // DROP statements
 }
 
+type databaseManager interface {
+	CreateDatabase(dbName string) error
+	DropDatabase(dbName string) error
+}
+
 type ContainerConfig struct {
-	Type         string // "postgresql", "yugabytedb", etc.
+	Type         string // "postgresql", "yugabytedb", "yugabytedb-amp" (fake AMP), etc.
 	ForLive      bool   // Whether to configure for live migration
 	DatabaseName string // Database name to use for the container
 	// MTLS, when set, uses a dedicated container that accepts only client-certificate TLS.
@@ -97,14 +105,45 @@ type ContainerConfig struct {
 // INITIALIZATION
 // ============================================================
 
+// targetDBTypeOverrideEnv reruns the tests written against a YugabyteDB target against another target type.
+const targetDBTypeOverrideEnv = "LIVE_MIGRATION_TEST_TARGET_DB_TYPE"
+
 // NewLiveMigrationTest creates a new test helper
 func NewLiveMigrationTest(t *testing.T, config *TestConfig) *LiveMigrationTest {
+	applyTargetDBTypeOverride(t, config)
 	return &LiveMigrationTest{
 		config:    config,
 		exportDir: testutils.CreateTempExportDir(),
 		ctx:       context.Background(),
 		t:         t,
 	}
+}
+
+func applyTargetDBTypeOverride(t *testing.T, config *TestConfig) {
+	targetDBType := os.Getenv(targetDBTypeOverrideEnv)
+	switch targetDBType {
+	case "", testcontainers.YUGABYTEDB:
+		return
+	case testcontainers.YUGABYTEDB_AMP:
+	default:
+		t.Fatalf("unsupported %s %q; supported values: %s, %s", targetDBTypeOverrideEnv, targetDBType, testcontainers.YUGABYTEDB, testcontainers.YUGABYTEDB_AMP)
+	}
+	if config.TargetDB.Type != testcontainers.YUGABYTEDB {
+		return
+	}
+	if config.SourceReplicaDB.Type != "" {
+		t.Skipf("fall-forward is not supported for target %s", testcontainers.YUGABYTEDB_AMP)
+	}
+	if config.TargetDB.MTLS != nil {
+		t.Skipf("the mTLS target container is YugabyteDB only; no %s variant exists", testcontainers.YUGABYTEDB_AMP)
+	}
+	config.TargetDB.Type = testcontainers.YUGABYTEDB_AMP
+	// Fall-back streams out of AMP through PostgreSQL logical replication, which the YugabyteDB tests never ask for.
+	config.TargetDB.ForLive = true
+}
+
+func (lm *LiveMigrationTest) targetIsYugabyteDBAmp() bool {
+	return lm.config.TargetDB.Type == testcontainers.YUGABYTEDB_AMP
 }
 
 // SetupContainers starts source and (optionally) target and source-replica containers
@@ -155,8 +194,11 @@ func (lm *LiveMigrationTest) SetupContainers(ctx context.Context) error {
 		}
 	}
 	if lm.config.TargetDB.Type != "" && lm.config.TargetDB.DatabaseName != "" {
-		yb := lm.targetContainer.(*testcontainers.YugabyteDBContainer)
-		err := yb.CreateDatabase(lm.config.TargetDB.DatabaseName)
+		target, ok := lm.targetContainer.(databaseManager)
+		if !ok {
+			return goerrors.Errorf("target container %T cannot create databases", lm.targetContainer)
+		}
+		err := target.CreateDatabase(lm.config.TargetDB.DatabaseName)
 		if err != nil {
 			return goerrors.Errorf("failed to create target database: %w", err)
 		}
@@ -178,7 +220,7 @@ func (lm *LiveMigrationTest) SetupSchema() error {
 	// Execute schema SQL on source and target
 	lm.sourceContainer.ExecuteSqlsOnDB(lm.config.SourceDB.DatabaseName, lm.config.SchemaSQL...)
 	lm.sourceContainer.ExecuteSqlsOnDB(lm.config.SourceDB.DatabaseName, lm.config.SourceSetupSchemaSQL...)
-	if lm.targetContainer != nil {
+	if lm.targetContainer != nil && !lm.config.SkipTargetSchemaSetup {
 		lm.targetContainer.ExecuteSqlsOnDB(lm.config.TargetDB.DatabaseName, lm.config.SchemaSQL...)
 	}
 	if lm.sourceReplicaContainer != nil {
@@ -248,9 +290,8 @@ func (lm *LiveMigrationTest) Cleanup() {
 			lm.t.Logf("failed to drop source database: %v", err)
 		}
 	}
-	if lm.config.TargetDB.Type != "" && lm.config.TargetDB.DatabaseName != "" {
-		yb := lm.targetContainer.(*testcontainers.YugabyteDBContainer)
-		err := yb.DropDatabase(lm.config.TargetDB.DatabaseName)
+	if target, ok := lm.targetContainer.(databaseManager); ok && lm.config.TargetDB.DatabaseName != "" {
+		err := target.DropDatabase(lm.config.TargetDB.DatabaseName)
 		if err != nil {
 			lm.t.Logf("failed to drop target database: %v", err)
 		}
@@ -732,6 +773,11 @@ func (lm *LiveMigrationTest) InitiateCutoverToTargetPipingYes(prepareForFallback
 
 func (lm *LiveMigrationTest) initiateCutoverToTarget(prepareForFallback bool, extraArgs map[string]string, pipeYes bool) error {
 	lm.t.Logf("Initiating cutover to target")
+	if prepareForFallback && lm.targetIsYugabyteDBAmp() {
+		if err := lm.setReplicaIdentityFullOnTarget(); err != nil {
+			return err
+		}
+	}
 	args := []string{
 		"--export-dir", lm.exportDir,
 		"--prepare-for-fall-back", fmt.Sprintf("%t", prepareForFallback),
@@ -833,8 +879,41 @@ func (lm *LiveMigrationTest) WaitForArchiveChangesComplete(archiveChangesTimeout
 }
 
 // InitiateCutover initiates cutover to target
+// setReplicaIdentityFullOnTarget does what import schema does for an AMP target: the fall-back exporter streams
+// from AMP with the PostgreSQL connector, which needs REPLICA IDENTITY FULL. These tests create the target
+// schema directly from SchemaSQL, so it is not there otherwise.
+func (lm *LiveMigrationTest) setReplicaIdentityFullOnTarget() error {
+	schemaList := strings.Join(lo.Map(lm.config.SchemaNames, func(schema string, _ int) string {
+		return "'" + schema + "'"
+	}), ", ")
+	return lm.WithTargetConn(func(db *sql.DB) error {
+		_, err := db.Exec(fmt.Sprintf(`DO $$
+DECLARE
+	r RECORD;
+BEGIN
+	FOR r IN
+		SELECT c.oid::regclass AS table_name
+		FROM pg_class c
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname IN (%s)
+		-- the fall-back exporter checks both regular and partitioned tables
+		AND c.relkind IN ('r', 'p')
+	LOOP
+		EXECUTE format('ALTER TABLE %%s REPLICA IDENTITY FULL', r.table_name);
+	END LOOP;
+END $$;`, schemaList))
+		if err != nil {
+			return goerrors.Errorf("set REPLICA IDENTITY FULL on the AMP target tables of schemas %v: %w", lm.config.SchemaNames, err)
+		}
+		return nil
+	})
+}
+
 func (lm *LiveMigrationTest) InitiateCutoverToSource(extraArgs map[string]string) error {
 	lm.t.Logf("Initiating cutover to source")
+	if lm.targetIsYugabyteDBAmp() && extraArgs["--restart-data-migration-source-target"] == "true" {
+		lm.t.Skipf("iterative cutover is not supported for target %s", testcontainers.YUGABYTEDB_AMP)
+	}
 	args := []string{
 		"--export-dir", lm.exportDir,
 		"--yes",
