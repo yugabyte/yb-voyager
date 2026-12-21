@@ -755,7 +755,7 @@ get_expected_event_count() {
             return 0
             ;;
         "target")
-            # Fall-back from yugabytedb-amp uses the PostgreSQL connector, which does not export an update that changes only excluded columns.
+            # Fall-back from yugabytedb-amp uses the PostgreSQL connector, which does not export an update that changes no exported column value.
             if target_is_yugabytedb_amp && jq -e 'has("target_delta_events_amp")' "$metadata_file" >/dev/null 2>&1; then
                 jq -r '.target_delta_events_amp' "$metadata_file"
                 return 0
