@@ -74,11 +74,10 @@ func (amp *TargetYugabyteDBAmp) validateAmpTarget() error {
 			"Use --target-db-type %s instead of %s",
 			amp.tconf.Host, amp.tconf.Port, YUGABYTEDB, YUGABYTEDB_AMP)
 	}
-	// return goerrors.Errorf("the target at %s:%d does not look like a YugabyteDB AMP (yb-amp) endpoint: "+
-	// 	"no '%s*' settings were found (it looks like plain PostgreSQL). "+
-	// 	"If you are migrating to a standard YugabyteDB server, use --target-db-type %s instead of %s",
-	// 	amp.tconf.Host, amp.tconf.Port, AMP_MARKER_SETTING_PREFIX, YUGABYTEDB, YUGABYTEDB_AMP)
-	return nil
+	return goerrors.Errorf("the target at %s:%d does not look like a YugabyteDB AMP (yb-amp) endpoint: "+
+		"no '%s*' settings were found (it looks like plain PostgreSQL). "+
+		"If you are migrating to a standard YugabyteDB server, use --target-db-type %s instead of %s",
+		amp.tconf.Host, amp.tconf.Port, AMP_MARKER_SETTING_PREFIX, YUGABYTEDB, YUGABYTEDB_AMP)
 }
 
 // Function returns the table out of tableNames having the expression unique indexes
