@@ -178,15 +178,6 @@ func shouldForceTablePartitioning(importerRole string, sourceDBType string, targ
 		//and Parititon by table is better from data correctness perspective
 		return true
 	}
-	// if targetDBType == YUGABYTEDB_AMP {
-	// 	// yb-amp is a single-node PostgreSQL-compatible compute (no YB
-	// 	// tablets / colocation), so — exactly like the PG/Oracle
-	// 	// source/source-replica case — PARTITION_BY_TABLE has no real
-	// 	// throughput downside and is safer for correctness. It also sidesteps
-	// 	// getExpressionUniqueIndexTables(), which is implemented only on the
-	// 	// TargetYugabyteDB driver.
-	// 	return true
-	// }
 	return false
 }
 
