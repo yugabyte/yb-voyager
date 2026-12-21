@@ -17,10 +17,8 @@ package tgtdb
 
 import (
 	"fmt"
-	"strings"
 
 	goerrors "github.com/go-errors/errors"
-	"github.com/samber/lo"
 	log "github.com/sirupsen/logrus"
 	"github.com/yugabyte/yb-voyager/yb-voyager/src/utils/sqlname"
 )
@@ -86,84 +84,7 @@ func (amp *TargetYugabyteDBAmp) validateAmpTarget() error {
 // Function returns the table out of tableNames having the expression unique indexes
 // if returnPartitionRootTable is true, it will also check for the partitions of the partitioned table in tableNames and return the root table of the partition having expression unique indexes
 // else it will check for the tables in TableNames that have normal tables and root tables having expression unique indexes
-func (yb *TargetYugabyteDBAmp) GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
+func (ybAmp *TargetYugabyteDBAmp) GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
 	log.Infof("getting leaf table to root table map")
-	//returns a map of catalog leaf table name to catalog root table name
-	leafTableToRootTableMap, err := getPartitionTableToRootTableMap(yb.Query, tableNames, true)
-	if err != nil {
-		return nil, fmt.Errorf("error getting leaf table to root table map: %w", err)
-	}
-	log.Infof("leaf table to root table map: %v", leafTableToRootTableMap)
-
-	tableCatalogNameToTuple := make(map[string]sqlname.NameTuple)
-	for _, t := range tableNames {
-		tableCatalogNameToTuple[t.AsQualifiedCatalogName()] = t
-	}
-
-	catalogTableNames := make([]string, 0)
-	catalogTableNames = append(catalogTableNames, lo.Keys(tableCatalogNameToTuple)...) //all normal tables/root tables
-	if returnPartitionRootTable {
-		catalogTableNames = append(catalogTableNames, lo.Keys(leafTableToRootTableMap)...) //all partitions
-	}
-	catalogTableNames = lo.Uniq(catalogTableNames) //remove duplicates
-
-	tableNamesStr := strings.Join(lo.Map(catalogTableNames, func(table string, _ int) string {
-		return fmt.Sprintf("('%s')", table)
-	}), ",")
-
-	query := fmt.Sprintf(`
-SELECT
-    n.nspname AS table_schema,
-    t.relname AS table_name,
-    i.relname AS index_name,
-    COALESCE(pg_get_expr(idx.indexprs, idx.indrelid), '') AS expression
-  FROM pg_class i
-  JOIN pg_index idx ON i.oid = idx.indexrelid
-  JOIN pg_class t ON idx.indrelid = t.oid
-  JOIN pg_namespace n ON t.relnamespace = n.oid
-  WHERE i.relkind = 'i'
-    AND idx.indisunique
-    AND idx.indexprs IS NOT NULL  -- expression index
-	AND (n.nspname || '.' || t.relname) IN (%s);`, tableNamesStr)
-	log.Debugf("query: %s", query)
-	rows, err := yb.Query(query)
-	if err != nil {
-		return nil, fmt.Errorf("error querying for tables having expression indexes: %w", err)
-	}
-	defer rows.Close()
-
-	var expressionUniqueIndexTablesIncludingLeafPartitions []string
-	for rows.Next() {
-		var schemaName, tableName, indexName, expression string
-		err := rows.Scan(&schemaName, &tableName, &indexName, &expression) // index and expression are only used for logging
-		if err != nil {
-			return nil, fmt.Errorf("error scanning row for tables having expression indexes: %w", err)
-		}
-
-		log.Infof("table: %s.%s having expression index %s with expression %s", schemaName, tableName, indexName, expression)
-
-		expressionUniqueIndexTablesIncludingLeafPartitions = append(expressionUniqueIndexTablesIncludingLeafPartitions, fmt.Sprintf("%s.%s", schemaName, tableName))
-	}
-
-	var expressionUniqueIndexTables []sqlname.NameTuple
-	for _, t := range expressionUniqueIndexTablesIncludingLeafPartitions {
-		if rootTable, ok := leafTableToRootTableMap[t]; ok {
-			tuple, ok := tableCatalogNameToTuple[rootTable]
-			if !ok {
-				return nil, goerrors.Errorf("root table %s not found in table catalog name to tuple map", rootTable)
-			}
-			//if its a leaf partition, return the root table
-			expressionUniqueIndexTables = append(expressionUniqueIndexTables, tuple)
-		} else {
-			tuple, ok := tableCatalogNameToTuple[t]
-			if !ok {
-				return nil, goerrors.Errorf("table %s not found in table catalog name to tuple map", t)
-			}
-			//if its a normal/root table, return the table itself
-			expressionUniqueIndexTables = append(expressionUniqueIndexTables, tuple)
-		}
-	}
-	return lo.UniqBy(expressionUniqueIndexTables, func(t sqlname.NameTuple) string {
-		return t.ForKey()
-	}), nil
+	return getTablesHavingExpressionUniqueIndexesForDB(tableNames, returnPartitionRootTable, ybAmp.Query)
 }

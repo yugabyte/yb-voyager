@@ -2434,8 +2434,12 @@ func (yb *TargetYugabyteDB) NumOfLogicalReplicationSlots() (int64, error) {
 // else it will check for the tables in TableNames that have normal tables and root tables having expression unique indexes
 func (yb *TargetYugabyteDB) GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
 	log.Infof("getting leaf table to root table map")
+	return getTablesHavingExpressionUniqueIndexesForDB(tableNames, returnPartitionRootTable, yb.Query)
+}
+
+func getTablesHavingExpressionUniqueIndexesForDB(tableNames []sqlname.NameTuple, returnPartitionRootTable bool, queryFn func(query string) (*sql.Rows, error)) ([]sqlname.NameTuple, error) {
 	//returns a map of catalog leaf table name to catalog root table name
-	leafTableToRootTableMap, err := getPartitionTableToRootTableMap(yb.Query, tableNames, true)
+	leafTableToRootTableMap, err := getPartitionTableToRootTableMap(queryFn, tableNames, true)
 	if err != nil {
 		return nil, fmt.Errorf("error getting leaf table to root table map: %w", err)
 	}
@@ -2472,7 +2476,7 @@ SELECT
     AND idx.indexprs IS NOT NULL  -- expression index
 	AND (n.nspname || '.' || t.relname) IN (%s);`, tableNamesStr)
 	log.Debugf("query: %s", query)
-	rows, err := yb.Query(query)
+	rows, err := queryFn(query)
 	if err != nil {
 		return nil, fmt.Errorf("error querying for tables having expression indexes: %w", err)
 	}
