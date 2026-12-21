@@ -298,6 +298,9 @@ main() {
 	if [ "${USE_YB_GRPC_CONNECTOR}" = true ]; then
 		expected_file="${TEST_DIR}/data-migration-report-live-migration-fallb.json"
 		echo "Using gRPC connector expected report"
+	elif target_is_yugabytedb_amp && [ -f "${TEST_DIR}/data-migration-report-live-migration-fallb-amp.json" ]; then
+		expected_file="${TEST_DIR}/data-migration-report-live-migration-fallb-amp.json"
+		echo "Using yugabytedb-amp (PostgreSQL connector) expected report"
 	else
 		expected_file="${TEST_DIR}/data-migration-report-live-migration-fallb-logical-connector.json"
 		echo "Using logical replication connector expected report"

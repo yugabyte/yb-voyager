@@ -884,7 +884,7 @@ func (lm *LiveMigrationTest) WaitForArchiveChangesComplete(archiveChangesTimeout
 // schema directly from SchemaSQL, so it is not there otherwise.
 func (lm *LiveMigrationTest) setReplicaIdentityFullOnTarget() error {
 	schemaList := strings.Join(lo.Map(lm.config.SchemaNames, func(schema string, _ int) string {
-		return "'" + schema + "'::regnamespace"
+		return "'" + strings.Trim(schema, `"`) + "'"
 	}), ", ")
 	return lm.WithTargetConn(func(db *sql.DB) error {
 		_, err := db.Exec(fmt.Sprintf(`DO $$
@@ -894,8 +894,9 @@ BEGIN
 	FOR r IN
 		SELECT c.oid::regclass AS table_name
 		FROM pg_class c
-		-- SchemaNames are SQL identifiers (a case-sensitive one is quoted), so resolve them rather than compare to nspname
-		WHERE c.relnamespace IN (%s)
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		-- SchemaNames hold case-sensitive names both quoted ("Test_Schema") and bare (TestSchemaCase)
+		WHERE n.nspname IN (%s)
 		-- the fall-back exporter checks both regular and partitioned tables
 		AND c.relkind IN ('r', 'p')
 	LOOP
