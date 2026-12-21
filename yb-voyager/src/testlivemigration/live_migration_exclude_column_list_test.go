@@ -227,6 +227,9 @@ func TestExportDataFromTargetExcludeColumnListGuardrails(t *testing.T) {
 			`UPDATE test_schema.orders SET note = note || ' +target', query = 'bird' WHERE id = 2;`,
 		}))
 	defer lm.Cleanup()
+	if lm.targetIsYugabyteDBAmp() {
+		t.Skip("query is unsupported only when exporting from YugabyteDB; the PostgreSQL connector used for an AMP target streams it")
+	}
 
 	err := lm.SetupContainers(context.Background())
 	testutils.FatalIfError(t, err, "failed to setup containers")
@@ -345,6 +348,9 @@ func TestExcludeColumnListAcrossCutoverIterations(t *testing.T) {
 			`UPDATE test_schema.orders SET note = note || ' +target', query = 'bird' WHERE id = 2;`,
 		}))
 	defer lm.Cleanup()
+	if lm.targetIsYugabyteDBAmp() {
+		t.Skip("query is unsupported only when exporting from YugabyteDB; the PostgreSQL connector used for an AMP target streams it")
+	}
 
 	err := lm.SetupContainers(context.Background())
 	testutils.FatalIfError(t, err, "failed to setup containers")

@@ -86,7 +86,7 @@ main() {
 	fi
 	./init-db
 	
-	if [ "${SOURCE_DB_TYPE}" = "postgresql" ]; then
+	if [ "${SOURCE_DB_TYPE}" = "postgresql" ] && ! target_is_yugabytedb_amp; then
 		step "Creating pg_stat_statements for the compare-performance command"
 		run_psql ${SOURCE_DB_NAME} "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"
 	fi

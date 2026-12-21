@@ -120,4 +120,5 @@ jobs:
         path: |
           /tmp/gotest.log
           /tmp/gotest-stderr.log
+          /tmp/yb-voyager-export*/logs/
         retention-days: 7

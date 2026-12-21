@@ -884,7 +884,7 @@ func (lm *LiveMigrationTest) WaitForArchiveChangesComplete(archiveChangesTimeout
 // schema directly from SchemaSQL, so it is not there otherwise.
 func (lm *LiveMigrationTest) setReplicaIdentityFullOnTarget() error {
 	schemaList := strings.Join(lo.Map(lm.config.SchemaNames, func(schema string, _ int) string {
-		return "'" + schema + "'"
+		return "'" + schema + "'::regnamespace"
 	}), ", ")
 	return lm.WithTargetConn(func(db *sql.DB) error {
 		_, err := db.Exec(fmt.Sprintf(`DO $$
@@ -894,8 +894,8 @@ BEGIN
 	FOR r IN
 		SELECT c.oid::regclass AS table_name
 		FROM pg_class c
-		JOIN pg_namespace n ON n.oid = c.relnamespace
-		WHERE n.nspname IN (%s)
+		-- SchemaNames are SQL identifiers (a case-sensitive one is quoted), so resolve them rather than compare to nspname
+		WHERE c.relnamespace IN (%s)
 		-- the fall-back exporter checks both regular and partitioned tables
 		AND c.relkind IN ('r', 'p')
 	LOOP
@@ -1544,6 +1544,9 @@ func (lm *LiveMigrationTest) streamingPhaseCompleted(changesCount map[string]Cha
 			exportDeletes == expectedDeletes && exportDeletes == importDeletes
 
 		if !changesMatchForTable {
+			lm.t.Logf("Changes for %s not yet complete: expected %+v, exported from %s %+v, imported to %s %+v", tableName, changesCount,
+				exportFrom, ChangesCount{Inserts: exportInserts, Updates: exportUpdates, Deletes: exportDeletes},
+				importTo, ChangesCount{Inserts: importInserts, Updates: importUpdates, Deletes: importDeletes})
 			allMatches = false
 			break
 		}
