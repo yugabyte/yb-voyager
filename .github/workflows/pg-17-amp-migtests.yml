@@ -128,9 +128,8 @@ jobs:
           ./migtests/scripts/yugabytedb/create_yb_user
 
       # Not run here, because their checks expect YugabyteDB results (until AMP-specific expectations are added):
-      # the sample-schema tests (expected_failed.sql of DDL YugabyteDB rejects), live multiple-schemas (YugabyteDB
-      # extension list), misc-objects-2 and hasura-ecommerce (YugabyteDB version gates), and
-      # case-sensitivity-single-table (export only). Fall-forward and the gRPC connector are refused for AMP.
+      # the sample-schema tests (expected_failed.sql of DDL YugabyteDB rejects), and misc-objects-2 and
+      # hasura-ecommerce (YugabyteDB version gates). Fall-forward and the gRPC connector are refused for AMP.
 
       - name: "TEST: pg-table-list-flags-test (table-list and exclude-table-list)"
         if: ${{ !cancelled() && matrix.test_group == 'offline' }}
@@ -188,6 +187,10 @@ jobs:
         if: ${{ !cancelled() && matrix.test_group == 'offline' }}
         run: migtests/scripts/run-test.sh pg/dependent-ddls --run-via-config-file
 
+      - name: "TEST: pg-multiple-schemas"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/multiple-schemas --run-via-config-file
+
       - name: "TEST: pg-codependent-schemas"
         if: ${{ !cancelled() && matrix.test_group == 'offline' }}
         run: migtests/scripts/run-test.sh pg/codependent-schemas --run-via-config-file
@@ -223,6 +226,10 @@ jobs:
       - name: "TEST: pg-live-migration-partitions"
         if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
         run: migtests/scripts/live-migration-run-test.sh pg/partitions --run-via-config-file
+
+      - name: "TEST: pg-live-migration-multiple-schemas"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: EXPORT_TABLE_LIST="ext_test,tt,audit,recipients,session_log,schema2.ext_test,schema2.tt,schema2.audit,schema2.recipients,schema2.session_log" migtests/scripts/live-migration-run-test.sh pg/multiple-schemas --run-via-config-file
 
       - name: "TEST: pg-datatypes-fall-back-test"
         if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
