@@ -744,8 +744,9 @@ func (pg *TargetPostgreSQL) GetNonEmptyTables(tables []sqlname.NameTuple) []sqln
 	return result
 }
 
+// GetTablesHavingExpressionUniqueOrExclusionIndexes is used by import data to source in a fall-back from yb-amp.
 func (pg *TargetPostgreSQL) GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
-	panic("not implemented")
+	return getTablesHavingExpressionUniqueOrExclusionIndexesForDB(tableNames, returnPartitionRootTable, pg.Query)
 }
 
 func (pg *TargetPostgreSQL) TruncateTables(tables []sqlname.NameTuple) error {

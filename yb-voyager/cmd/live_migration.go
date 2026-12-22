@@ -663,9 +663,9 @@ func processEvents(chanNo int, evChan chan *tgtdb.Event, lastAppliedVsn int64, d
 // target DB (the DB that actually enforces unique constraints). Oracle import targets
 // always use PARTITION_BY_TABLE (see getCdcPartitioningStrategyPerTable), so conflict
 // detection never runs for them and their target driver returns an empty map.
-// Attribute name registry is not required here as for the PG->YB migrations the attribute name is same in both the places - event's fields coming from source and unique-index-column mapping coming from target and
-// And this path is only for PG->YB migrations as of now.
-// This path assumes that the column name remains same in PG->YB migrations.
+// Attribute name registry is not required here as the attribute names are the same in both places - event's fields
+// coming from the exporter and unique-index-column mapping coming from the import DB.
+// This path only runs for PG->YB/yb-amp imports and for fall-back from yb-amp to PG, which keep the column names.
 func initializeConflictDetectionCache(evChans []chan *tgtdb.Event, sourceDBTypeForConflictCache string, importTableList []sqlname.NameTuple, tablePartitionKeyMap *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], tableToPKColumns *utils.StructMap[sqlname.NameTuple, []string], tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) error {
 
 	// For custom-key tables the primary key must join the unique indexes to be able to detect PK-recycle races.

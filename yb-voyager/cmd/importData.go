@@ -986,7 +986,24 @@ func updateImportDataStartedAndSomeConfigsInMetaDB() error {
 			return goerrors.Errorf("Failed to update import data file status record: %w", err)
 		}
 	case SOURCE_DB_IMPORTER_ROLE:
-		err := metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
+		supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
+		if err != nil {
+			return goerrors.Errorf("check cdc partition strategy support: %w", err)
+		}
+		// Written before ImportDataToSourceStarted: once that flag is set, a missing config marks an
+		// import started by an older voyager (see cdcPartitionStrategiesSupportedForCurrentImport).
+		if supported {
+			log.Infof("updating import data to source started in meta db with cdc-partition-key: %s, overrides: %q", cdcPartitionKey, cdcPartitionKeyOverrides)
+			err = metaDB.UpdateImportDataToSourceStatusRecord(func(record *metadb.ImportDataStatusRecord) {
+				record.ImportDataStarted = true
+				record.CdcPartitioningStrategyConfig = cdcPartitionKey
+				record.CdcPartitionKeyOverridesConfig = cdcPartitionKeyOverrides
+			})
+			if err != nil {
+				return goerrors.Errorf("failed to update import data to source status record: %w", err)
+			}
+		}
+		err = metaDB.UpdateMigrationStatusRecord(func(record *metadb.MigrationStatusRecord) {
 			record.ImportDataToSourceStarted = true
 		})
 		if err != nil {
@@ -1472,8 +1489,9 @@ getPrimaryKeyColumnsForImportTables fetches the primary-key columns of every imp
 from the target DB (in one batched query) so they can be threaded into the streaming
 conflict-detection cache.
 
-It is called once near the start of importData (for the target PG→YB live path only; other
-paths return an empty map since conflict detection does not run for them). Because importData
+It is called once near the start of importData (only for the imports that
+cdcPartitionStrategiesSupported allows; other paths return an empty map since conflict
+detection does not run for them). Because importData
 runs in the same process before streamChanges on both the first run and resume, the map does
 not need to be persisted in metaDB.
 
@@ -1488,14 +1506,21 @@ partitioned root without its own PK has no key: its leaves' PK is not unique acr
 func getPrimaryKeyColumnsForImportTables(tableNames []sqlname.NameTuple) (*utils.StructMap[sqlname.NameTuple, []string], error) {
 	tableToPKColumns := utils.NewStructMap[sqlname.NameTuple, []string]()
 
-	// Only the target PG→YB live streaming path runs conflict detection and needs primary keys.
-	if importerRole != TARGET_DB_IMPORTER_ROLE || !changeStreamingIsEnabled(importType) || sourceDBType != POSTGRESQL {
+	// Only imports that can route by pk or a custom key run conflict detection and need primary keys.
+	if !changeStreamingIsEnabled(importType) {
+		return tableToPKColumns, nil
+	}
+	supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
+	if err != nil {
+		return nil, err
+	}
+	if !supported {
 		return tableToPKColumns, nil
 	}
 
 	// CDC applies events on the leaves only with --use-partition-root false; on the root a leaf's
 	// PK is not unique across partitions, so it must not count as the root's key.
-	tableToPKColumns, err := tdb.GetPrimaryKeyColumnsForTables(tableNames, !tconf.UsePartitionRoot)
+	tableToPKColumns, err = tdb.GetPrimaryKeyColumnsForTables(tableNames, !tconf.UsePartitionRoot)
 	if err != nil {
 		return nil, fmt.Errorf("error getting primary key columns for import tables: %w", err)
 	}
@@ -2060,7 +2085,7 @@ func packAndSendImportDataToTargetPayload(status string, errorMsg error) {
 	// Set table list count
 	dataMetrics.TableListCount = len(importTableList)
 
-	importDataStatusRecord, err := metaDB.GetImportDataStatusRecord()
+	importDataStatusRecord, err := getImportDataStatusRecordForImporterRole()
 	if err != nil {
 		log.Warnf("callhome: error getting import data status record for cdc partition key map: %v", err)
 	}
