@@ -468,6 +468,19 @@ func TestResolveEffectiveCdcPartitionKeys(t *testing.T) {
 		}, strategiesByTableName(got))
 	})
 
+	t.Run("auto on AMP uses table for UK-on-generated and excluded-UK-column tables", func(t *testing.T) {
+		generated := generatedStoredColMap(orders, GeneratedStoredColumn{Name: "amount", InUniqueIndex: true})
+		excluded := excludedColumnsMap(map[sqlname.NameTuple][]string{events: {"email"}})
+		uniqueIndexes := uniqueIndexesMap(events, tgtdb.UniqueIndex{IndexName: "events_email_key", Columns: []string{"email"}})
+		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", nil, nil, generated, YUGABYTEDB_AMP, excluded, uniqueIndexes)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{
+			"orders": PARTITION_BY_TABLE,
+			"events": PARTITION_BY_TABLE,
+			"audit":  PARTITION_BY_PK,
+		}, strategiesByTableName(got))
+	})
+
 	t.Run("overlay changes only listed tables", func(t *testing.T) {
 		overrides := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 		overrides.Put(orders, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
