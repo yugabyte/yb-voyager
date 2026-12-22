@@ -456,12 +456,14 @@ func TestResolveEffectiveCdcPartitionKeys(t *testing.T) {
 		}, strategiesByTableName(got))
 	})
 
-	t.Run("auto on AMP forces table for all", func(t *testing.T) {
-		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", nil, nil, nil, YUGABYTEDB_AMP, nil, nil)
+	t.Run("auto on AMP uses pk except expression-UK tables", func(t *testing.T) {
+		exprUK := utils.NewStructMap[sqlname.NameTuple, bool]()
+		exprUK.Put(audit, true)
+		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", nil, exprUK, nil, YUGABYTEDB_AMP, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
-			"orders": PARTITION_BY_TABLE,
-			"events": PARTITION_BY_TABLE,
+			"orders": PARTITION_BY_PK,
+			"events": PARTITION_BY_PK,
 			"audit":  PARTITION_BY_TABLE,
 		}, strategiesByTableName(got))
 	})
@@ -1266,14 +1268,13 @@ func TestValidateCdcPartitionKeyFlags(t *testing.T) {
 		assert.Contains(t, err.Error(), "only supported for import data to target")
 	})
 
-	t.Run("rejected for non-yugabytedb target", func(t *testing.T) {
+	t.Run("allowed for yugabytedb-amp target", func(t *testing.T) {
 		setValidContext()
-		tconf.TargetDBType = POSTGRESQL
+		tconf.TargetDBType = YUGABYTEDB_AMP
+		seedMetaDB(t, nil)
 		cmd := newCmd()
 		require.NoError(t, cmd.Flags().Set("cdc-partition-key", "pk"))
-		err := validateCdcPartitionKeyFlags(cmd)
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "only supported for import data to target")
+		require.NoError(t, validateCdcPartitionKeyFlags(cmd))
 	})
 
 	t.Run("allowed (no-op) for non-target when no flags passed", func(t *testing.T) {

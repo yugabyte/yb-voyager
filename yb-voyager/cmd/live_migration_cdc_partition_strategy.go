@@ -178,15 +178,6 @@ func shouldForceTablePartitioning(importerRole string, sourceDBType string, targ
 		//and Parititon by table is better from data correctness perspective
 		return true
 	}
-	if targetDBType == YUGABYTEDB_AMP {
-		// yb-amp is a single-node PostgreSQL-compatible compute (no YB
-		// tablets / colocation), so — exactly like the PG/Oracle
-		// source/source-replica case — PARTITION_BY_TABLE has no real
-		// throughput downside and is safer for correctness. It also sidesteps
-		// getExpressionUniqueIndexTables(), which is implemented only on the
-		// TargetYugabyteDB driver.
-		return true
-	}
 	return false
 }
 
@@ -613,16 +604,11 @@ func diffCdcPartitioningStrategy(
 }
 
 func getExpressionUniqueIndexTables(tableNames []sqlname.NameTuple) ([]sqlname.NameTuple, error) {
-	if tconf.TargetDBType != YUGABYTEDB {
+	if importerRole != TARGET_DB_IMPORTER_ROLE {
 		return nil, nil
 	}
-	yb, ok := tdb.(*tgtdb.TargetYugabyteDB)
-	if !ok {
-		return nil, goerrors.Errorf("target db is not a YugabyteDB")
-	}
-
 	//returns a list of catalog table names, in case partitions it return catalog leaf partitions names and root table names
-	expressionUniqueIndexTables, err := yb.GetTablesHavingExpressionUniqueIndexes(tableNames, true)
+	expressionUniqueIndexTables, err := tdb.GetTablesHavingExpressionUniqueIndexes(tableNames, true)
 	if err != nil {
 		return nil, fmt.Errorf("error getting tables having expression or normal unique indexes: %w", err)
 	}
