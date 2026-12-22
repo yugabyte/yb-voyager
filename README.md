@@ -63,6 +63,8 @@ More details regarding the entire migration workflow, starting from setting up y
 # Contribute
 
 As an an open-source project with a strong focus on the user community, we welcome contributions as GitHub pull requests. See our [Contributor Guides](https://docs.yugabyte.com/preview/contribute/) to get going. Discussions and RFCs for features happen on the design discussions section of our [Forum](https://forum.yugabyte.com).
+
+The actions used by the GitHub workflows are locked in `.github/workflows/actions.lock`. After adding or changing a `uses:` line, install the lock extension once with `gh extension install github/gh-actions-lock`, run `gh actions-lock` at the repository root, and commit the updated lockfile with your change.
 # License
 
 Source code in this repository is variously licensed under the Apache License 2.0 and the Polyform Free Trial License 1.0.0. A copy of each license can be found in the [licenses](licenses) directory.
