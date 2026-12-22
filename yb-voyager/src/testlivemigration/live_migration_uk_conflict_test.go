@@ -4802,6 +4802,10 @@ func TestLiveMigrationCdcPartitionKeyRejectsCustomKeyOnGeneratedStoredColumnWith
 	}, 120)
 	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
 
+	require.Equal(t, map[string]string{
+		`"test_schema"."orders"`: cmd.PARTITION_BY_TABLE,
+	}, cdcStrategiesByTable(t, lm))
+
 	err = lm.ExecuteSourceDelta()
 	testutils.FatalIfError(t, err, "failed to execute source delta")
 
