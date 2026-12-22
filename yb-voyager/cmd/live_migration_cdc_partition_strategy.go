@@ -42,11 +42,25 @@ It is intentionally called before snapshot import so bad configs fail fast.
 On resume (map already in metaDB) it checks the persisted map instead of recomputing it.
 */
 func prepareCdcPartitionKey(tableNames []sqlname.NameTuple, tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) error {
-	if importerRole != TARGET_DB_IMPORTER_ROLE || !changeStreamingIsEnabled(importType) || sourceDBType != POSTGRESQL {
+	if !changeStreamingIsEnabled(importType) {
 		return nil
 	}
+	supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
+	if err != nil {
+		return err
+	}
+	if !supported {
+		return nil
+	}
+	if importerRole == SOURCE_DB_IMPORTER_ROLE {
+		// Unlike the import data to target record, this one is not created with the migration project.
+		err = metaDB.UpdateImportDataToSourceStatusRecord(func(*metadb.ImportDataStatusRecord) {})
+		if err != nil {
+			return fmt.Errorf("error initializing import data to source status record: %w", err)
+		}
+	}
 
-	importDataStatus, err := metaDB.GetImportDataStatusRecord()
+	importDataStatus, err := getImportDataStatusRecordForImporterRole()
 	if err != nil {
 		return fmt.Errorf("error getting import data status record for cdc-partition-key: %w", err)
 	}
@@ -119,23 +133,26 @@ func validatePersistedCdcPartitionKeysForExcludedColumns(persisted map[string]me
 /*
 getCdcPartitioningStrategyPerTable loads the per-table CDC partition strategy for streaming.
 
-For target PG→YB live import the map is prepared before snapshot via prepareCdcPartitionKey.
-Non-target and Oracle source paths force PARTITION_BY_TABLE in-memory (not persisted).
+When cdcPartitionStrategiesSupported allows strategies, the map is prepared before snapshot via
+prepareCdcPartitionKey. Every other import forces PARTITION_BY_TABLE in-memory (not persisted).
 
 TODO: handle upgrade scenario for PG/Oracle pk->table change
 */
 func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
 	tablePartitionKeyMap := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 
-	if shouldForceTablePartitioning(importerRole, sourceDBType) {
-		//TODO: remove this and just handle this in auto resolveEffectiveCdcPartitionKeys
+	supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
+	if err != nil {
+		return nil, err
+	}
+	if !supported {
 		for _, t := range tableNames {
 			tablePartitionKeyMap.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
 		}
 		return tablePartitionKeyMap, nil
 	}
 
-	importDataStatus, err := metaDB.GetImportDataStatusRecord()
+	importDataStatus, err := getImportDataStatusRecordForImporterRole()
 	if err != nil {
 		return nil, fmt.Errorf("error getting cdc partitioning strategy: %w", err)
 	}
@@ -166,19 +183,63 @@ func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.
 	return tablePartitionKeyMap, nil
 }
 
-func shouldForceTablePartitioning(importerRole string, sourceDBType string) bool {
-	if importerRole != TARGET_DB_IMPORTER_ROLE {
-		//For PG/ORacle source/source-replica, using partitioning by table since there won't be any huge difference in
-		// performance between the two strategies for single node databases like PG/Oracle
-		//and Parititon by table is better from data correctness perspective
-		return true
+// cdcPartitionStrategiesSupported reports whether an import can route CDC events by pk or a custom
+// key. Both rely on conflict detection, which needs the full old row in every update and delete
+// event, so every other import streams with PARTITION_BY_TABLE.
+func cdcPartitionStrategiesSupported(importerRole string, sourceDBType string, migrationTargetDBType string) bool {
+	switch importerRole {
+	case TARGET_DB_IMPORTER_ROLE:
+		// The PostgreSQL connector exports the full old row. Conflict detection does not support Oracle.
+		return sourceDBType == POSTGRESQL
+	case SOURCE_DB_IMPORTER_ROLE:
+		// Fall-back from yb-amp streams with the PostgreSQL connector too. The YugabyteDB connector,
+		// used for fall-back from YugabyteDB, exports no old row.
+		return migrationTargetDBType == YUGABYTEDB_AMP
+	default:
+		// import data to source-replica streams from YugabyteDB, and import data file has no CDC.
+		return false
 	}
-	if sourceDBType != POSTGRESQL {
-		//For Oracle source and target db impoorter, using partitioning by table since we don't have complete support for the conflict detection
-		//and Parititon by table is better from data correctness perspective
-		return true
+}
+
+// cdcPartitionStrategiesSupportedForCurrentImport applies cdcPartitionStrategiesSupported to this
+// import. An import data to source started by an older voyager streamed with PARTITION_BY_TABLE and
+// recorded no cdc-partition-key, and the strategy cannot change once events are applied, so it keeps table.
+func cdcPartitionStrategiesSupportedForCurrentImport() (bool, error) {
+	if importerRole != SOURCE_DB_IMPORTER_ROLE {
+		return cdcPartitionStrategiesSupported(importerRole, sourceDBType, tconf.TargetDBType), nil
 	}
-	return false
+	msr, err := metaDB.GetMigrationStatusRecord()
+	if err != nil {
+		return false, fmt.Errorf("error getting migration status record: %w", err)
+	}
+	if msr == nil || msr.TargetDBConf == nil {
+		return false, goerrors.Errorf("target database config not found in the migration status record")
+	}
+	if !cdcPartitionStrategiesSupported(importerRole, sourceDBType, msr.TargetDBConf.TargetDBType) {
+		return false, nil
+	}
+	if !msr.ImportDataToSourceStarted {
+		return true, nil
+	}
+	importDataStatus, err := metaDB.GetImportDataToSourceStatusRecord()
+	if err != nil {
+		return false, err
+	}
+	return importDataStatus != nil && importDataStatus.CdcPartitioningStrategyConfig != "", nil
+}
+
+func getImportDataStatusRecordForImporterRole() (*metadb.ImportDataStatusRecord, error) {
+	if importerRole == SOURCE_DB_IMPORTER_ROLE {
+		return metaDB.GetImportDataToSourceStatusRecord()
+	}
+	return metaDB.GetImportDataStatusRecord()
+}
+
+func updateImportDataStatusRecordForImporterRole(updateFn func(*metadb.ImportDataStatusRecord)) error {
+	if importerRole == SOURCE_DB_IMPORTER_ROLE {
+		return metaDB.UpdateImportDataToSourceStatusRecord(updateFn)
+	}
+	return metaDB.UpdateImportDataStatusRecord(updateFn)
 }
 
 // resolveEffectiveCdcPartitionKeys applies global strategy, then per-table overlays,
@@ -210,17 +271,11 @@ func resolveEffectiveCdcPartitionKeys(
 
 	switch globalKey {
 	case "auto":
-		if shouldForceTablePartitioning(importerRole, sourceDBType) {
-			for _, t := range tableNames {
+		for _, t := range tableNames {
+			if ok, _ := shouldForceTablePartitioningForTable(t, exprUKSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes); ok {
 				result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
-			}
-		} else {
-			for _, t := range tableNames {
-				if ok, _ := shouldForceTablePartitioningForTable(t, exprUKSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes); ok {
-					result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
-				} else {
-					result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_PK})
-				}
+			} else {
+				result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_PK})
 			}
 		}
 	default:
@@ -381,7 +436,7 @@ func computeAndPersistCdcPartitioningStrategyPerTable(tableNames []sqlname.NameT
 		return nil, fmt.Errorf("error building cdc partition key map: %w", err)
 	}
 
-	err = metaDB.UpdateImportDataStatusRecord(func(obj *metadb.ImportDataStatusRecord) {
+	err = updateImportDataStatusRecordForImporterRole(func(obj *metadb.ImportDataStatusRecord) {
 		obj.TableToCDCPartitionKey = metadbMap
 		obj.CdcExpressionUniqueIndexTables = exprUKKeysForStorage
 	})
@@ -433,16 +488,23 @@ func computeCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple, isFi
 	return tableToPartitionKeyOverrideMap, exprUKKeysForStorage, nil
 }
 
+// getExportExcludeColumnList returns the columns left out by the exporter whose events this import applies.
 func getExportExcludeColumnList() (*utils.StructMap[sqlname.NameTuple, []string], error) {
 	excludeColumnList := utils.NewStructMap[sqlname.NameTuple, []string]()
-	if importerRole != TARGET_DB_IMPORTER_ROLE {
+	var exportExcluded map[string][]string
+	var err error
+	switch importerRole {
+	case TARGET_DB_IMPORTER_ROLE:
+		exportExcluded, err = getSourceExporterExcludedColumns(metaDB)
+	case SOURCE_DB_IMPORTER_ROLE:
+		exportExcluded, err = getTargetExporterExcludedColumns(metaDB)
+	default:
 		return excludeColumnList, nil
 	}
-	sourceExcluded, err := getSourceExporterExcludedColumns(metaDB)
 	if err != nil {
 		return nil, err
 	}
-	for table, columns := range sourceExcluded {
+	for table, columns := range exportExcluded {
 		tuple, err := namereg.NameReg.LookupTableName(table)
 		if err != nil {
 			return nil, fmt.Errorf("lookup table %s of the excluded columns: %w", table, err)
@@ -603,9 +665,6 @@ func diffCdcPartitioningStrategy(
 }
 
 func getExpressionUniqueIndexTables(tableNames []sqlname.NameTuple) ([]sqlname.NameTuple, error) {
-	if importerRole != TARGET_DB_IMPORTER_ROLE {
-		return nil, nil
-	}
 	//returns a list of catalog table names, in case partitions it return catalog leaf partitions names and root table names
 	expressionUniqueIndexTables, err := tdb.GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames, true)
 	if err != nil {

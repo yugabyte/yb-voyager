@@ -65,6 +65,7 @@ func init() {
 	registerFlagsForSourceAndSourceReplica(importDataToSourceCmd)
 	registerImportDataCommonFlags(importDataToSourceCmd)
 	registerImportUsePartitionRootFlagToSource(importDataToSourceCmd)
+	registerCdcPartitionKeyFlags(importDataToSourceCmd)
 	hideImportFlagsInFallForwardOrBackCmds(importDataToSourceCmd)
 	mustMarkFlagHidden(importDataToSourceCmd, "batch-size")
 

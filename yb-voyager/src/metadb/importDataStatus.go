@@ -61,15 +61,33 @@ type ImportDataStatusRecord struct {
 
 const IMPORT_DATA_STATUS_KEY = "import_data_status"
 
+// IMPORT_DATA_TO_SOURCE_STATUS_KEY holds the CDC partition-key state of import data to source in the
+// same record shape, so that fall-back does not overwrite the state of import data to target. Only
+// the ImportDataStarted and Cdc* fields are written under it.
+const IMPORT_DATA_TO_SOURCE_STATUS_KEY = "import_data_to_source_status"
+
 func (m *MetaDB) UpdateImportDataStatusRecord(updateFn func(*ImportDataStatusRecord)) error {
 	return UpdateJsonObjectInMetaDB(m, IMPORT_DATA_STATUS_KEY, updateFn)
 }
 
 func (m *MetaDB) GetImportDataStatusRecord() (*ImportDataStatusRecord, error) {
+	return m.getImportDataStatusRecord(IMPORT_DATA_STATUS_KEY)
+}
+
+func (m *MetaDB) UpdateImportDataToSourceStatusRecord(updateFn func(*ImportDataStatusRecord)) error {
+	return UpdateJsonObjectInMetaDB(m, IMPORT_DATA_TO_SOURCE_STATUS_KEY, updateFn)
+}
+
+// GetImportDataToSourceStatusRecord returns nil when import data to source has not recorded any state.
+func (m *MetaDB) GetImportDataToSourceStatusRecord() (*ImportDataStatusRecord, error) {
+	return m.getImportDataStatusRecord(IMPORT_DATA_TO_SOURCE_STATUS_KEY)
+}
+
+func (m *MetaDB) getImportDataStatusRecord(key string) (*ImportDataStatusRecord, error) {
 	record := new(ImportDataStatusRecord)
-	found, err := m.GetJsonObject(nil, IMPORT_DATA_STATUS_KEY, record)
+	found, err := m.GetJsonObject(nil, key, record)
 	if err != nil {
-		return nil, fmt.Errorf("error while getting import data status record from meta db: %w", err)
+		return nil, fmt.Errorf("error while getting %s record from meta db: %w", key, err)
 	}
 	if !found {
 		return nil, nil

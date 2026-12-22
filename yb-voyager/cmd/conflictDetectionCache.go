@@ -216,7 +216,7 @@ func (c *ConflictDetectionCache) Put(event *tgtdb.Event) error {
 // unique index of its table whose columns are all present (and indexable) in the
 // event's BeforeFields. An UPDATE is only indexed for the unique indexes it is relevant
 // for (see indexRelevantForUpdate); a DELETE is indexed for every unique index. It is a
-// no-op for events with nil/empty BeforeFields (e.g. target-DB-exporter events).
+// no-op for events with nil/empty BeforeFields (e.g. events exported from YugabyteDB).
 // Caller must hold the lock.
 func (c *ConflictDetectionCache) indexEventLocked(event *tgtdb.Event) error {
 	uniqueIndexes, _ := c.tableToUniqueIndexes.Get(event.TableNameTup)

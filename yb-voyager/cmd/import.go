@@ -284,13 +284,6 @@ func validateCdcPartitionKeyFlags(cmd *cobra.Command) error {
 	overridesPassed := cmd.Flags().Changed("cdc-partition-key-overrides")
 	anyPassed := globalPassed || overridesPassed
 
-	if importerRole != TARGET_DB_IMPORTER_ROLE {
-		if anyPassed {
-			return goerrors.Errorf("--cdc-partition-key / --cdc-partition-key-overrides are only supported for import data to target")
-		}
-		return nil
-	}
-
 	if !changeStreamingIsEnabled(importType) {
 		if anyPassed {
 			return goerrors.Errorf("--cdc-partition-key / --cdc-partition-key-overrides are not supported for offline migration. Re-run the command without these flags.")
@@ -298,8 +291,16 @@ func validateCdcPartitionKeyFlags(cmd *cobra.Command) error {
 		return nil
 	}
 
-	if sourceDBType != POSTGRESQL && anyPassed {
-		return goerrors.Errorf("--cdc-partition-key / --cdc-partition-key-overrides are only supported for PostgreSQL source")
+	supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
+	if err != nil {
+		return err
+	}
+	if !supported {
+		if anyPassed {
+			return goerrors.Errorf("--cdc-partition-key / --cdc-partition-key-overrides are only supported for import data to target from a PostgreSQL source, "+
+				"and for import data to source after a cutover from --target-db-type %s", YUGABYTEDB_AMP)
+		}
+		return nil
 	}
 
 	if cdcPartitionKey == "" {
@@ -314,7 +315,7 @@ func validateCdcPartitionKeyFlags(cmd *cobra.Command) error {
 		utils.ErrExit("%w", err)
 	}
 
-	importDataStatus, err := metaDB.GetImportDataStatusRecord()
+	importDataStatus, err := getImportDataStatusRecordForImporterRole()
 	if err != nil {
 		return fmt.Errorf("error getting import data status record: %w", err)
 	}
@@ -503,6 +504,24 @@ func registerImportUsePartitionRootFlagToSource(cmd *cobra.Command) {
 			"  - false: Import CDC data only via child partitions\n")
 }
 
+// registerCdcPartitionKeyFlags registers the CDC partition-key flags on the imports that
+// cdcPartitionStrategiesSupported can allow: import data to target, and import data to source.
+func registerCdcPartitionKeyFlags(cmd *cobra.Command) {
+	cmd.Flags().StringVar(&cdcPartitionKey, "cdc-partition-key", "auto",
+		`Global strategy for how CDC events are hashed across parallel channels. Supported values: auto, pk, table.
+		auto: Automatically pick pk or table per table (expression unique-index tables use table).
+		pk: Partition CDC events by primary key.
+		table: Partition CDC events by table (all events for a table share one channel).`)
+
+	cmd.Flags().StringVar(&cdcPartitionKeyOverrides, "cdc-partition-key-overrides", "",
+		`Optional per-table CDC partition-key overrides as schema.table:strategy pairs, separated by ';'.
+		strategy is one of: pk, table, or a custom key column list wrapped in parentheses (col1,col2).
+		pk: Partition CDC events by primary key.
+		table: Partition CDC events by table (all events for a table share one channel).
+		(col1,col2): Partition CDC events by the given column values (immutable columns).
+		Example: public.orders:table;sales.events:pk;public.payments:(customer_id,region). Unlisted tables keep the global --cdc-partition-key.`)
+}
+
 func registerImportDataToTargetFlags(cmd *cobra.Command) {
 	BoolVar(cmd.Flags(), &startClean, "start-clean", false,
 		`Starts a fresh import with exported data files present in the export-dir/data directory. 
@@ -523,19 +542,7 @@ Note that for the cases where a table doesn't have a primary key, this may lead 
 	BoolVar(cmd.Flags(), &enableRandomBatchProduction, "enable-random-batch-production", true, "Enable random batch production during data import (default true)")
 	mustMarkFlagHidden(cmd, "enable-random-batch-production")
 
-	cmd.Flags().StringVar(&cdcPartitionKey, "cdc-partition-key", "auto",
-		`Global strategy for how CDC events are hashed across parallel channels. Supported values: auto, pk, table.
-		auto: Automatically pick pk or table per table (expression unique-index tables use table).
-		pk: Partition CDC events by primary key.
-		table: Partition CDC events by table (all events for a table share one channel).`)
-
-	cmd.Flags().StringVar(&cdcPartitionKeyOverrides, "cdc-partition-key-overrides", "",
-		`Optional per-table CDC partition-key overrides as schema.table:strategy pairs, separated by ';'.
-		strategy is one of: pk, table, or a custom key column list wrapped in parentheses (col1,col2).
-		pk: Partition CDC events by primary key.
-		table: Partition CDC events by table (all events for a table share one channel).
-		(col1,col2): Partition CDC events by the given column values (immutable columns).
-		Example: public.orders:table;sales.events:pk;public.payments:(customer_id,region). Unlisted tables keep the global --cdc-partition-key.`)
+	registerCdcPartitionKeyFlags(cmd)
 
 	cmd.Flags().IntVar(&prometheusMetricsPort, "prometheus-metrics-port", 0,
 		"Port for Prometheus metrics server (default: 9101)")
