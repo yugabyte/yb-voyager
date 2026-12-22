@@ -425,7 +425,7 @@ func TestResolveEffectiveCdcPartitionKeys(t *testing.T) {
 	sourceDBType = POSTGRESQL
 
 	t.Run("global pk applies to all", func(t *testing.T) {
-		got, err := resolveEffectiveCdcPartitionKeys(tables, PARTITION_BY_PK, nil, nil, nil, YUGABYTEDB, nil, nil)
+		got, err := resolveEffectiveCdcPartitionKeys(tables, PARTITION_BY_PK, nil, nil, nil, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			"orders": PARTITION_BY_PK,
@@ -435,7 +435,7 @@ func TestResolveEffectiveCdcPartitionKeys(t *testing.T) {
 	})
 
 	t.Run("global table applies to all", func(t *testing.T) {
-		got, err := resolveEffectiveCdcPartitionKeys(tables, PARTITION_BY_TABLE, nil, nil, nil, YUGABYTEDB, nil, nil)
+		got, err := resolveEffectiveCdcPartitionKeys(tables, PARTITION_BY_TABLE, nil, nil, nil, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			"orders": PARTITION_BY_TABLE,
@@ -447,44 +447,19 @@ func TestResolveEffectiveCdcPartitionKeys(t *testing.T) {
 	t.Run("auto uses pk except expression-UK tables", func(t *testing.T) {
 		exprUK := utils.NewStructMap[sqlname.NameTuple, bool]()
 		exprUK.Put(audit, true)
-		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", nil, exprUK, nil, YUGABYTEDB, nil, nil)
+		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", nil, exprUK, nil, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			"orders": PARTITION_BY_PK,
 			"events": PARTITION_BY_PK,
 			"audit":  PARTITION_BY_TABLE,
-		}, strategiesByTableName(got))
-	})
-
-	t.Run("auto on AMP uses pk except expression-UK tables", func(t *testing.T) {
-		exprUK := utils.NewStructMap[sqlname.NameTuple, bool]()
-		exprUK.Put(audit, true)
-		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", nil, exprUK, nil, YUGABYTEDB_AMP, nil, nil)
-		require.NoError(t, err)
-		assert.Equal(t, map[string]string{
-			"orders": PARTITION_BY_PK,
-			"events": PARTITION_BY_PK,
-			"audit":  PARTITION_BY_TABLE,
-		}, strategiesByTableName(got))
-	})
-
-	t.Run("auto on AMP uses table for UK-on-generated and excluded-UK-column tables", func(t *testing.T) {
-		generated := generatedStoredColMap(orders, GeneratedStoredColumn{Name: "amount", InUniqueIndex: true})
-		excluded := excludedColumnsMap(map[sqlname.NameTuple][]string{events: {"email"}})
-		uniqueIndexes := uniqueIndexesMap(events, tgtdb.UniqueIndex{IndexName: "events_email_key", Columns: []string{"email"}})
-		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", nil, nil, generated, YUGABYTEDB_AMP, excluded, uniqueIndexes)
-		require.NoError(t, err)
-		assert.Equal(t, map[string]string{
-			"orders": PARTITION_BY_TABLE,
-			"events": PARTITION_BY_TABLE,
-			"audit":  PARTITION_BY_PK,
 		}, strategiesByTableName(got))
 	})
 
 	t.Run("overlay changes only listed tables", func(t *testing.T) {
 		overrides := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 		overrides.Put(orders, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
-		got, err := resolveEffectiveCdcPartitionKeys(tables, PARTITION_BY_PK, overrides, nil, nil, YUGABYTEDB, nil, nil)
+		got, err := resolveEffectiveCdcPartitionKeys(tables, PARTITION_BY_PK, overrides, nil, nil, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			"orders": PARTITION_BY_TABLE,
@@ -497,7 +472,7 @@ func TestResolveEffectiveCdcPartitionKeys(t *testing.T) {
 		overrides := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 		overrides.Put(events, cdcPartitionKeyOverride{Strategy: PARTITION_BY_PK})
 		overrides.Put(orders, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
-		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", overrides, nil, nil, YUGABYTEDB, nil, nil)
+		got, err := resolveEffectiveCdcPartitionKeys(tables, "auto", overrides, nil, nil, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			"orders": PARTITION_BY_TABLE,
@@ -795,7 +770,7 @@ func resolveAndValidateCdcPartitionKeysForTest(
 	tdb = &mockTargetDBForCdcPartitionKeyValidation{tableColumns: []string{"id", "col1", "amount", "customer_id", "region", "email", "Email"}}
 	t.Cleanup(func() { tdb = origTdb })
 
-	resolved, err := resolveEffectiveCdcPartitionKeys(tables, globalKey, overrides, exprUK, generated, YUGABYTEDB, excludeColumnList, tableToUniqueIndexes)
+	resolved, err := resolveEffectiveCdcPartitionKeys(tables, globalKey, overrides, exprUK, generated, excludeColumnList, tableToUniqueIndexes)
 	require.NoError(t, err, "resolveEffectiveCdcPartitionKeys should not reject; rejections live in validateAndFinalizeCDCPartitionKeysPerTable")
 
 	// validateAndFinalizeCDCPartitionKeysPerTable does not nil-guard its map arguments (production
@@ -1113,7 +1088,7 @@ func TestValidateCdcPartitioningStrategyUnchanged(t *testing.T) {
 	firstRun, err := resolveEffectiveCdcPartitionKeys(
 		tableNames, PARTITION_BY_PK,
 		mustResolveOverrides(t, "test_schema.orders:table", tableNames),
-		utils.NewStructMap[sqlname.NameTuple, bool](), nil, YUGABYTEDB, nil, nil)
+		utils.NewStructMap[sqlname.NameTuple, bool](), nil, nil, nil)
 	require.NoError(t, err)
 
 	storedMap := make(map[string]metadb.CDCPartitionKey)
