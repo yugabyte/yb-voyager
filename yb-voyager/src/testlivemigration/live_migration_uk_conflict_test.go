@@ -5853,3 +5853,119 @@ func TestLiveMigrationCustomKeyResumeGuardChangeCases(t *testing.T) {
 	err = lm.WaitForCutoverComplete(0, 30)
 	testutils.FatalIfError(t, err, "failed to wait for cutover complete")
 }
+
+// TestLiveMigrationExclusionConstraintUsesTablePartitioningOnAmp pins that a table with an exclusion
+// constraint streams to a yb-amp target under PARTITION_BY_TABLE. The constraint's index has
+// indisunique = false, so conflict detection cannot key on it. The delta deletes each booking and
+// re-inserts its time range under a new id, then moves one booking and reuses its freed range. Under
+// pk those pairs hash to different partitions, and an insert applied before its delete fails with
+// 23P01. Only yb-amp supports EXCLUDE, so the test runs only when the target is overridden to it.
+func TestLiveMigrationExclusionConstraintUsesTablePartitioningOnAmp(t *testing.T) {
+	t.Parallel()
+	const bookingCount = 20
+	hourRange := func(hour int) string {
+		return fmt.Sprintf(`tsrange('2026-01-01'::timestamp + interval '%d hour', '2026-01-01'::timestamp + interval '%d hour')`, hour, hour+1)
+	}
+	var sourceDelta []string
+	for i := 1; i <= bookingCount; i++ {
+		sourceDelta = append(sourceDelta,
+			fmt.Sprintf(`DELETE FROM test_schema.room_bookings WHERE id = %d;`, i),
+			fmt.Sprintf(`INSERT INTO test_schema.room_bookings VALUES (%d, %s);`, 100+i, hourRange(i)))
+	}
+	sourceDelta = append(sourceDelta,
+		fmt.Sprintf(`UPDATE test_schema.room_bookings SET during = %s WHERE id = 101;`, hourRange(bookingCount+1)),
+		fmt.Sprintf(`INSERT INTO test_schema.room_bookings VALUES (200, %s);`, hourRange(1)),
+		`INSERT INTO test_schema.plain_bookings VALUES (11, 'note 11');`,
+		`DELETE FROM test_schema.plain_bookings WHERE id = 1;`,
+	)
+
+	lm := NewLiveMigrationTest(t, &TestConfig{
+		SourceDB: ContainerConfig{
+			Type:         "postgresql",
+			ForLive:      true,
+			DatabaseName: "cdc_exclusion_constraint",
+		},
+		TargetDB: ContainerConfig{
+			Type:         "yugabytedb",
+			DatabaseName: "cdc_exclusion_constraint",
+		},
+		SchemaNames: []string{"test_schema"},
+		SchemaSQL: []string{
+			`CREATE SCHEMA IF NOT EXISTS test_schema;
+			CREATE TABLE test_schema.room_bookings (
+				id int PRIMARY KEY,
+				during tsrange,
+				EXCLUDE USING gist (during WITH &&)
+			);
+			CREATE TABLE test_schema.plain_bookings (
+				id int PRIMARY KEY,
+				note text
+			);`,
+		},
+		SourceSetupSchemaSQL: []string{
+			`ALTER TABLE test_schema.room_bookings REPLICA IDENTITY FULL;`,
+			`ALTER TABLE test_schema.plain_bookings REPLICA IDENTITY FULL;`,
+		},
+		InitialDataSQL: []string{
+			fmt.Sprintf(`INSERT INTO test_schema.room_bookings
+			 SELECT i, tsrange('2026-01-01'::timestamp + i * interval '1 hour', '2026-01-01'::timestamp + (i + 1) * interval '1 hour')
+			 FROM generate_series(1, %d) i;`, bookingCount),
+			`INSERT INTO test_schema.plain_bookings SELECT i, 'note ' || i FROM generate_series(1, 10) i;`,
+		},
+		SourceDeltaSQL: sourceDelta,
+		CleanupSQL: []string{
+			`DROP SCHEMA IF EXISTS test_schema CASCADE;`,
+		},
+	})
+	if !lm.targetIsYugabyteDBAmp() {
+		t.Skip("exclusion constraints are supported only on a yugabytedb-amp target")
+	}
+	defer lm.Cleanup()
+
+	err := lm.SetupContainers(context.Background())
+	testutils.FatalIfError(t, err, "failed to setup containers")
+	err = lm.SetupSchema()
+	testutils.FatalIfError(t, err, "failed to setup schema")
+
+	err = lm.StartExportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start export data")
+
+	const exclusionRejection = "cdc-partition-key pk is not allowed for table test_schema.room_bookings because " +
+		"it has an expression-based unique index or an exclusion constraint; " +
+		"use table (via --cdc-partition-key or --cdc-partition-key-overrides)"
+	err = lm.StartImportData(false, map[string]string{"--cdc-partition-key": "pk"})
+	require.Error(t, err, "import with pk on a table with an exclusion constraint must fail")
+	output := lm.GetImportCommandStderr() + lm.GetImportCommandStdout()
+	require.Contains(t, output, exclusionRejection)
+
+	err = lm.StartImportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start import data")
+
+	err = lm.WaitForSnapshotComplete(map[string]int64{
+		`"test_schema"."room_bookings"`:  bookingCount,
+		`"test_schema"."plain_bookings"`: 10,
+	}, 120)
+	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
+
+	require.Equal(t, map[string]string{
+		`"test_schema"."room_bookings"`:  cmd.PARTITION_BY_TABLE,
+		`"test_schema"."plain_bookings"`: cmd.PARTITION_BY_PK,
+	}, cdcStrategiesByTable(t, lm))
+
+	err = lm.ExecuteSourceDelta()
+	testutils.FatalIfError(t, err, "failed to execute source delta")
+	err = lm.WaitForForwardStreamingComplete(map[string]ChangesCount{
+		`"test_schema"."room_bookings"`:  {Inserts: bookingCount + 1, Updates: 1, Deletes: bookingCount},
+		`"test_schema"."plain_bookings"`: {Inserts: 1, Updates: 0, Deletes: 1},
+	}, 120, 5)
+	testutils.FatalIfError(t, err, "failed to wait for forward streaming complete")
+	require.False(t, lm.GetImportRunner().IsStopped(), "import data must keep streaming without an exclusion violation")
+
+	err = lm.ValidateDataConsistency([]string{`"test_schema"."room_bookings"`, `"test_schema"."plain_bookings"`}, "id")
+	testutils.FatalIfError(t, err, "target does not match source after streaming")
+
+	err = lm.InitiateCutoverToTarget(false, nil)
+	testutils.FatalIfError(t, err, "failed to initiate cutover")
+	err = lm.WaitForCutoverComplete(0, 60)
+	testutils.FatalIfError(t, err, "failed to wait for cutover complete")
+}
