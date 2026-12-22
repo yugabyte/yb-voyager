@@ -112,7 +112,7 @@ func TestProcessEventsRemovesEventFromConflicDetectionCache(t *testing.T) {
 	processEvents(1, evChan, lastAppliedVsn, doneChan, statsReporter, state)
 
 	// Check that the event was removed from the cache
-	if _, ok := conflictDetectionCache.m[e.Vsn]; ok {
+	if _, ok := conflictDetectionCache.vsnToBuckets[e.Vsn]; ok {
 		t.Errorf("Event not removed from conflict detection cache")
 	}
 }
@@ -161,10 +161,10 @@ func TestProcessEventsRemovesIgnoredEventFromConflicDetectionCache(t *testing.T)
 	processEvents(1, evChan, lastAppliedVsn, doneChan, statsReporter, state)
 
 	// Check that the event was removed from the cache
-	if _, ok := conflictDetectionCache.m[e1.Vsn]; ok {
+	if _, ok := conflictDetectionCache.vsnToBuckets[e1.Vsn]; ok {
 		t.Errorf("Event %v not removed from conflict detection cache", e1)
 	}
-	if _, ok := conflictDetectionCache.m[e2.Vsn]; ok {
+	if _, ok := conflictDetectionCache.vsnToBuckets[e2.Vsn]; ok {
 		t.Errorf("Event %v not removed from conflict detection cache", e2)
 	}
 }
