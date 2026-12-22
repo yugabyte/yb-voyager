@@ -6,7 +6,7 @@
 #
 # "latest" is the migration with the newest migration_state entry. Needs psql
 # and the step claiming tables (voyager_core.step_execution and the
-# step_execution_id columns). The queries are src/cp/yugabytedb/timeline.sql,
+# step_execution_id columns). The queries are src/cp/yugabytedb/cptest/timeline.sql,
 # which the scenario tests print too.
 set -euo pipefail
 
@@ -16,7 +16,7 @@ if [ $# -ne 2 ]; then
 fi
 conn=$1
 migration=$2
-sql_file="$(cd "$(dirname "$0")/.." && pwd)/src/cp/yugabytedb/timeline.sql"
+sql_file="$(cd "$(dirname "$0")/.." && pwd)/src/cp/yugabytedb/cptest/timeline.sql"
 
 if [ "$migration" = latest ]; then
   migration=$(psql "$conn" -X -At -v ON_ERROR_STOP=1 -c \
