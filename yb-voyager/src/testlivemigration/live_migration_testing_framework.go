@@ -773,7 +773,7 @@ func (lm *LiveMigrationTest) InitiateCutoverToTargetPipingYes(prepareForFallback
 
 func (lm *LiveMigrationTest) initiateCutoverToTarget(prepareForFallback bool, extraArgs map[string]string, pipeYes bool) error {
 	lm.t.Logf("Initiating cutover to target")
-	if prepareForFallback && lm.targetIsYugabyteDBAmp() {
+	if prepareForFallback && lm.targetIsYugabyteDBAmp() && !lm.config.SkipTargetSchemaSetup {
 		if err := lm.setReplicaIdentityFullOnTarget(); err != nil {
 			return err
 		}
@@ -881,7 +881,8 @@ func (lm *LiveMigrationTest) WaitForArchiveChangesComplete(archiveChangesTimeout
 // InitiateCutover initiates cutover to target
 // setReplicaIdentityFullOnTarget does what import schema does for an AMP target: the fall-back exporter streams
 // from AMP with the PostgreSQL connector, which needs REPLICA IDENTITY FULL. These tests create the target
-// schema directly from SchemaSQL, so it is not there otherwise.
+// schema directly from SchemaSQL, so it is not there otherwise. Tests that run import schema (SkipTargetSchemaSetup)
+// get it from there, and may have changed it on purpose.
 func (lm *LiveMigrationTest) setReplicaIdentityFullOnTarget() error {
 	schemaList := strings.Join(lo.Map(lm.config.SchemaNames, func(schema string, _ int) string {
 		return "'" + strings.Trim(schema, `"`) + "'"
