@@ -47,7 +47,8 @@ type ImportDataStatusRecord struct {
 	*/
 	CdcPartitionKeyOverridesConfig string `json:"cdcPartitionKeyOverridesConfig"`
 	/*
-		ForKey names of tables that have an expression-based unique index, captured on
+		ForKey names of tables that have an expression-based unique index or an exclusion
+		constraint, captured on
 		the first prepare of the cdc partitioning strategy. It lets resume re-resolve the
 		effective per-table strategy (and validate the config is unchanged) without
 		re-querying the target DB. nil means it was not captured (record written by an
