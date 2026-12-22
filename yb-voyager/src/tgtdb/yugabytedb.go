@@ -2429,15 +2429,15 @@ func (yb *TargetYugabyteDB) NumOfLogicalReplicationSlots() (int64, error) {
 	return numOfSlots, nil
 }
 
-// Function returns the table out of tableNames having the expression unique indexes
-// if returnPartitionRootTable is true, it will also check for the partitions of the partitioned table in tableNames and return the root table of the partition having expression unique indexes
-// else it will check for the tables in TableNames that have normal tables and root tables having expression unique indexes
-func (yb *TargetYugabyteDB) GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
+// Function returns the table out of tableNames having expression unique indexes or exclusion constraints
+// if returnPartitionRootTable is true, it will also check for the partitions of the partitioned table in tableNames and return the root table of the partition having such an index
+// else it will check for the tables in TableNames that have normal tables and root tables having such an index
+func (yb *TargetYugabyteDB) GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
 	log.Infof("getting leaf table to root table map")
-	return getTablesHavingExpressionUniqueIndexesForDB(tableNames, returnPartitionRootTable, yb.Query)
+	return getTablesHavingExpressionUniqueOrExclusionIndexesForDB(tableNames, returnPartitionRootTable, yb.Query)
 }
 
-func getTablesHavingExpressionUniqueIndexesForDB(tableNames []sqlname.NameTuple, returnPartitionRootTable bool, queryFn func(query string) (*sql.Rows, error)) ([]sqlname.NameTuple, error) {
+func getTablesHavingExpressionUniqueOrExclusionIndexesForDB(tableNames []sqlname.NameTuple, returnPartitionRootTable bool, queryFn func(query string) (*sql.Rows, error)) ([]sqlname.NameTuple, error) {
 	//returns a map of catalog leaf table name to catalog root table name
 	leafTableToRootTableMap, err := getPartitionTableToRootTableMap(queryFn, tableNames, true)
 	if err != nil {
@@ -2472,13 +2472,15 @@ SELECT
   JOIN pg_class t ON idx.indrelid = t.oid
   JOIN pg_namespace n ON t.relnamespace = n.oid
   WHERE i.relkind = 'i'
-    AND idx.indisunique
-    AND idx.indexprs IS NOT NULL  -- expression index
+    AND ((idx.indisunique AND idx.indexprs IS NOT NULL)  -- expression unique index
+      -- exclusion constraints (yb-amp only; YugabyteDB rejects them) have indisunique = false,
+      -- so conflict detection cannot see them and an INSERT may overtake the DELETE that frees its range
+      OR idx.indisexclusion)
 	AND (n.nspname || '.' || t.relname) IN (%s);`, tableNamesStr)
 	log.Debugf("query: %s", query)
 	rows, err := queryFn(query)
 	if err != nil {
-		return nil, fmt.Errorf("error querying for tables having expression indexes: %w", err)
+		return nil, fmt.Errorf("error querying for tables having expression unique or exclusion indexes: %w", err)
 	}
 	defer rows.Close()
 
@@ -2487,10 +2489,10 @@ SELECT
 		var schemaName, tableName, indexName, expression string
 		err := rows.Scan(&schemaName, &tableName, &indexName, &expression) // index and expression are only used for logging
 		if err != nil {
-			return nil, fmt.Errorf("error scanning row for tables having expression indexes: %w", err)
+			return nil, fmt.Errorf("error scanning row for tables having expression unique or exclusion indexes: %w", err)
 		}
 
-		log.Infof("table: %s.%s having expression index %s with expression %s", schemaName, tableName, indexName, expression)
+		log.Infof("table: %s.%s having expression unique or exclusion index %s with expression %s", schemaName, tableName, indexName, expression)
 
 		expressionUniqueIndexTablesIncludingLeafPartitions = append(expressionUniqueIndexTablesIncludingLeafPartitions, fmt.Sprintf("%s.%s", schemaName, tableName))
 	}

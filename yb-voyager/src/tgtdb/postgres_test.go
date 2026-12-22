@@ -588,3 +588,45 @@ func TestPostgresTargetGetTableToUniqueIndexesMap(t *testing.T) {
 	_, otherSchemaExists := subsetIndexes.Get(testutils.CreateNameTupleWithTargetName("other_schema.unique_table", "public", POSTGRESQL))
 	assert.False(t, otherSchemaExists, "other_schema.unique_table must not leak into subset results")
 }
+
+// yb-amp is PostgreSQL-compatible and supports EXCLUDE, which YugabyteDB rejects, so the shared
+// catalog query is exercised against the PostgreSQL container.
+func TestGetTablesHavingExpressionUniqueOrExclusionIndexesWithExclusionConstraints(t *testing.T) {
+	testPostgresTarget.ExecuteSqls(
+		`CREATE SCHEMA test_exclusion_indexes;`,
+		`CREATE TABLE test_exclusion_indexes.bookings (id INT, during TSRANGE, EXCLUDE USING gist (during WITH &&));`,
+		`CREATE TABLE test_exclusion_indexes."Room_Bookings" (id INT, "During" TSRANGE, EXCLUDE USING gist ("During" WITH &&));`,
+		`CREATE TABLE test_exclusion_indexes.expression_uk (id INT, val TEXT);`,
+		`CREATE UNIQUE INDEX expression_uk_lower_val ON test_exclusion_indexes.expression_uk (lower(val));`,
+		`CREATE TABLE test_exclusion_indexes.plain_uk (id INT, val TEXT UNIQUE);`,
+		`CREATE TABLE test_exclusion_indexes.plain_gist (id INT, during TSRANGE);`,
+		`CREATE INDEX plain_gist_during ON test_exclusion_indexes.plain_gist USING gist (during);`,
+		// only one leaf carries the exclusion constraint; the root must be reported
+		`CREATE TABLE test_exclusion_indexes.bookings_part (id INT, region TEXT, during TSRANGE) PARTITION BY LIST (region);`,
+		`CREATE TABLE test_exclusion_indexes.bookings_part_l PARTITION OF test_exclusion_indexes.bookings_part FOR VALUES IN ('London');`,
+		`CREATE TABLE test_exclusion_indexes.bookings_part_s PARTITION OF test_exclusion_indexes.bookings_part FOR VALUES IN ('Sydney');`,
+		`ALTER TABLE test_exclusion_indexes.bookings_part_l ADD EXCLUDE USING gist (during WITH &&);`,
+		`CREATE TABLE test_exclusion_indexes.plain_part (id INT, region TEXT) PARTITION BY LIST (region);`,
+		`CREATE TABLE test_exclusion_indexes.plain_part_l PARTITION OF test_exclusion_indexes.plain_part FOR VALUES IN ('London');`,
+	)
+	defer testPostgresTarget.ExecuteSqls(`DROP SCHEMA test_exclusion_indexes CASCADE;`)
+
+	tableTuple := func(name string) sqlname.NameTuple {
+		return testutils.CreateNameTupleWithTargetName("test_exclusion_indexes."+name, "public", POSTGRESQL)
+	}
+	bookings := tableTuple("bookings")
+	roomBookings := tableTuple(`"Room_Bookings"`)
+	expressionUK := tableTuple("expression_uk")
+	plainUK := tableTuple("plain_uk")
+	plainGist := tableTuple("plain_gist")
+	bookingsPart := tableTuple("bookings_part")
+	plainPart := tableTuple("plain_part")
+
+	pg, ok := testPostgresTarget.TargetDB.(*TargetPostgreSQL)
+	require.True(t, ok)
+
+	got, err := getTablesHavingExpressionUniqueOrExclusionIndexesForDB(
+		[]sqlname.NameTuple{bookings, roomBookings, expressionUK, plainUK, plainGist, bookingsPart, plainPart}, true, pg.Query)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []sqlname.NameTuple{bookings, roomBookings, expressionUK, bookingsPart}, got)
+}

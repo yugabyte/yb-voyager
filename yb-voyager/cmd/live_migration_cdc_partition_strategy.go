@@ -327,7 +327,7 @@ func needsNonTablePartitionKeyChecks(cdcPartitionKey string, overrides *utils.St
 // if so, the reason, worded to follow "because" in an error message.
 func shouldForceTablePartitioningForTable(table sqlname.NameTuple, exprUKSet *utils.StructMap[sqlname.NameTuple, bool], generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn], excludeColumnList *utils.StructMap[sqlname.NameTuple, []string], tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) (bool, string) {
 	if _, ok := exprUKSet.Get(table); ok {
-		return true, "it has an expression-based unique index"
+		return true, "it has an expression-based unique index or an exclusion constraint"
 	}
 	if tableHasUniqueIndexOnGenerated(generatedStoredCols, table) {
 		return true, "it has a unique index on a stored generated column"
@@ -608,9 +608,9 @@ func getExpressionUniqueIndexTables(tableNames []sqlname.NameTuple) ([]sqlname.N
 		return nil, nil
 	}
 	//returns a list of catalog table names, in case partitions it return catalog leaf partitions names and root table names
-	expressionUniqueIndexTables, err := tdb.GetTablesHavingExpressionUniqueIndexes(tableNames, true)
+	expressionUniqueIndexTables, err := tdb.GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames, true)
 	if err != nil {
-		return nil, fmt.Errorf("error getting tables having expression or normal unique indexes: %w", err)
+		return nil, fmt.Errorf("error getting tables having expression unique indexes or exclusion constraints: %w", err)
 	}
 
 	return expressionUniqueIndexTables, nil
