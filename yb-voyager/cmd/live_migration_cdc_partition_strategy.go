@@ -127,7 +127,7 @@ TODO: handle upgrade scenario for PG/Oracle pk->table change
 func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
 	tablePartitionKeyMap := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 
-	if shouldForceTablePartitioning(importerRole, sourceDBType, tconf.TargetDBType) {
+	if shouldForceTablePartitioning(importerRole, sourceDBType) {
 		//TODO: remove this and just handle this in auto resolveEffectiveCdcPartitionKeys
 		for _, t := range tableNames {
 			tablePartitionKeyMap.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
@@ -166,7 +166,7 @@ func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.
 	return tablePartitionKeyMap, nil
 }
 
-func shouldForceTablePartitioning(importerRole string, sourceDBType string, targetDBType string) bool {
+func shouldForceTablePartitioning(importerRole string, sourceDBType string) bool {
 	if importerRole != TARGET_DB_IMPORTER_ROLE {
 		//For PG/ORacle source/source-replica, using partitioning by table since there won't be any huge difference in
 		// performance between the two strategies for single node databases like PG/Oracle
@@ -188,7 +188,6 @@ func resolveEffectiveCdcPartitionKeys(
 	overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride],
 	exprUKSet *utils.StructMap[sqlname.NameTuple, bool],
 	generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn],
-	targetDBType string,
 	excludeColumnList *utils.StructMap[sqlname.NameTuple, []string],
 	tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex],
 ) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
@@ -211,7 +210,7 @@ func resolveEffectiveCdcPartitionKeys(
 
 	switch globalKey {
 	case "auto":
-		if shouldForceTablePartitioning(importerRole, sourceDBType, targetDBType) {
+		if shouldForceTablePartitioning(importerRole, sourceDBType) {
 			for _, t := range tableNames {
 				result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
 			}
@@ -418,7 +417,7 @@ func computeCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple, isFi
 	if err != nil {
 		return nil, nil, err
 	}
-	tableToPartitionKeyOverrideMap, err := resolveEffectiveCdcPartitionKeys(tableNames, cdcPartitionKey, overrides, exprUKSet, generatedStoredCols, tconf.TargetDBType, excludeColumnList, tableToUniqueIndexes)
+	tableToPartitionKeyOverrideMap, err := resolveEffectiveCdcPartitionKeys(tableNames, cdcPartitionKey, overrides, exprUKSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes)
 
 	if err != nil {
 		return nil, nil, err
