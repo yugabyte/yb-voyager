@@ -27,6 +27,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -180,18 +181,59 @@ func multiColumnUniqueIndexConflictDeltaSQL(tableName string, withRegion bool, i
 	return blocks
 }
 
+// multiColumnUKTruePositiveBlockCount is the number of trailing blocks of
+// multiColumnUniqueIndexConflictDeltaSQL that trigger conflicts (anchor 1022, loop3, anchor 1523,
+// loop4). Splitting from the end keeps the target-side leading anchor insert in the false-positive half.
+const multiColumnUKTruePositiveBlockCount = 4
+
 // multiColumnUKFalsePositiveDeltaSQL returns delta SQL blocks that should not trigger
 // unique-key conflict detection (loops 21-1021).
 func multiColumnUKFalsePositiveDeltaSQL(tableName string, withRegion bool, idOffset int) []string {
 	all := multiColumnUniqueIndexConflictDeltaSQL(tableName, withRegion, idOffset)
-	return all[0:3]
+	return all[:len(all)-multiColumnUKTruePositiveBlockCount]
 }
 
 // multiColumnUKTruePositiveDeltaSQL returns delta SQL blocks that should trigger
 // unique-key conflict detection (loops 1023+).
 func multiColumnUKTruePositiveDeltaSQL(tableName string, withRegion bool, idOffset int) []string {
 	all := multiColumnUniqueIndexConflictDeltaSQL(tableName, withRegion, idOffset)
-	return all[3:]
+	return all[len(all)-multiColumnUKTruePositiveBlockCount:]
+}
+
+// requireFallbackCdcPartitionStrategyIsPkOnAmp checks the strategy import data to source persisted.
+// Only a yb-amp target exports full before-images on fall-back, so only it may stream by pk with
+// conflict detection; on YugabyteDB nothing is persisted and fall-back streams by table.
+func requireFallbackCdcPartitionStrategyIsPkOnAmp(t *testing.T, lm *LiveMigrationTest, tableSubstrings ...string) {
+	t.Helper()
+	require.NoError(t, lm.InitMetaDB(), "failed to initialize meta db")
+	importDataToSourceStatus, err := lm.GetMetaDB().GetImportDataToSourceStatusRecord()
+	require.NoError(t, err, "failed to get import data to source status record")
+	if !lm.targetIsYugabyteDBAmp() {
+		require.Nil(t, importDataToSourceStatus, "import data to source should persist no cdc partition strategy for a YugabyteDB target")
+		return
+	}
+	require.NotNil(t, importDataToSourceStatus, "import data to source should persist its cdc partition strategy for a yb-amp target")
+	for _, tableSubstring := range tableSubstrings {
+		assertStrategyInMap(t, importDataToSourceStatus.TableToCDCPartitionKey, tableSubstring, cmd.PARTITION_BY_PK)
+	}
+}
+
+// requireFallbackConflictsInRange checks the unique-key conflicts import data to source recorded,
+// per table, as (lower exclusive, upper inclusive) bounds. A YugabyteDB target streams fall-back by
+// table, so conflict detection never runs there and no conflict may be recorded.
+func requireFallbackConflictsInRange(t *testing.T, lm *LiveMigrationTest, statsPath string, rangeByTable map[string][2]int) {
+	t.Helper()
+	stats := readUniqueKeyConflictStatsOrNil(t, statsPath)
+	if !lm.targetIsYugabyteDBAmp() {
+		require.Nil(t, stats, "fall-back from a YugabyteDB target should not detect unique-key conflicts")
+		return
+	}
+	require.NotNil(t, stats, "fall-back from a yb-amp target should detect the target delta's unique-key conflicts")
+	require.ElementsMatch(t, lo.Keys(rangeByTable), lo.Keys(stats.ByTable), "tables with fall-back conflicts")
+	for table, bounds := range rangeByTable {
+		require.Greater(t, stats.ByTable[table], bounds[0], "fall-back conflicts for %s", table)
+		require.LessOrEqual(t, stats.ByTable[table], bounds[1], "fall-back conflicts for %s", table)
+	}
 }
 
 const (
@@ -210,9 +252,13 @@ func TestLiveMigrationWithMultiColumnUniqueIndexConflictDetectionCases(t *testin
 		multiColumnUKTruePositiveDeltaSQL("test_schema.test_multi_column_unique_index", false, 0),
 		multiColumnUKTruePositiveDeltaSQL("test_schema.test_multi_column_unique_index_part", true, 0),
 	)
-	targetDeltaSQL := slices.Concat(
-		multiColumnUniqueIndexConflictDeltaSQL("test_schema.test_multi_column_unique_index", false, multiColumnUKConflictTargetIDOffset),
-		multiColumnUniqueIndexConflictDeltaSQL("test_schema.test_multi_column_unique_index_part", true, multiColumnUKConflictTargetIDOffset),
+	targetFPDeltaSQL := slices.Concat(
+		multiColumnUKFalsePositiveDeltaSQL("test_schema.test_multi_column_unique_index", false, multiColumnUKConflictTargetIDOffset),
+		multiColumnUKFalsePositiveDeltaSQL("test_schema.test_multi_column_unique_index_part", true, multiColumnUKConflictTargetIDOffset),
+	)
+	targetTCDeltaSQL := slices.Concat(
+		multiColumnUKTruePositiveDeltaSQL("test_schema.test_multi_column_unique_index", false, multiColumnUKConflictTargetIDOffset),
+		multiColumnUKTruePositiveDeltaSQL("test_schema.test_multi_column_unique_index_part", true, multiColumnUKConflictTargetIDOffset),
 	)
 	liveMigrationTest := NewLiveMigrationTest(t, &TestConfig{
 		SourceDB: ContainerConfig{
@@ -276,7 +322,6 @@ func TestLiveMigrationWithMultiColumnUniqueIndexConflictDetectionCases(t *testin
 
 
 		*/
-		TargetDeltaSQL: targetDeltaSQL,
 		CleanupSQL: []string{
 			`DROP SCHEMA IF EXISTS test_schema CASCADE;`,
 		},
@@ -399,12 +444,47 @@ func TestLiveMigrationWithMultiColumnUniqueIndexConflictDetectionCases(t *testin
 	err = liveMigrationTest.StopImportDataToSource()
 	testutils.FatalIfError(t, err, "failed to stop import data to source")
 
-	err = liveMigrationTest.ExecuteTargetDelta()
-	testutils.FatalIfError(t, err, "failed to execute target delta")
+	// The fall-back importer only writes the stats file on its own first conflict, so a leftover
+	// forward-phase file would otherwise be read as fall-back conflicts.
+	require.NoError(t, os.Remove(uniqueKeyConflictStatsPath), "failed to remove forward-phase conflict stats")
 
-	//check no conflicts should be detected
+	// Fall-back replays the forward phases on the target: false positives under the crash
+	// failpoint, then true positives under the count failpoint.
+	liveMigrationTest.targetContainer.ExecuteSqlsOnDB(
+		liveMigrationTest.config.TargetDB.DatabaseName, targetFPDeltaSQL...)
+
 	err = liveMigrationTest.StartImportDataToSourceWithEnv(true, nil, []string{uniqueKeyConflictFailpointEnv})
+	testutils.FatalIfError(t, err, "failed to start import data to source with crash failpoint")
+
+	// +1 for the target delta's leading anchor insert.
+	multiColumnUKFPChanges.Inserts += 1
+	err = liveMigrationTest.WaitForFallbackStreamingComplete(map[string]ChangesCount{
+		`"test_schema"."test_multi_column_unique_index"`:      multiColumnUKFPChanges,
+		`"test_schema"."test_multi_column_unique_index_part"`: multiColumnUKFPChanges,
+	}, 300, 5)
+	testutils.FatalIfError(t, err, "failed to wait for fallback false-positive streaming complete")
+
+	require.False(t, liveMigrationTest.GetImportToSourceRunner().IsStopped(),
+		"import should not exit during fallback false-positive phase")
+
+	failpointTriggered, err = testutils.WaitForFailpointMarker(uniqueKeyConflictFailpointMarker, 2*time.Second, 200*time.Millisecond)
+	if err != nil && !os.IsNotExist(err) {
+		testutils.FatalIfError(t, err, "failed to read unique key conflict failpoint marker")
+	}
+	require.False(t, failpointTriggered,
+		"unique key conflict false positive detected during fallback; marker=%s", uniqueKeyConflictFailpointMarker)
+
+	requireFallbackCdcPartitionStrategyIsPkOnAmp(t, liveMigrationTest,
+		`test_multi_column_unique_index"`, `test_multi_column_unique_index_part"`)
+
+	err = liveMigrationTest.StopImportDataToSource()
+	testutils.FatalIfError(t, err, "failed to stop import data to source after fallback false-positive phase")
+
+	err = liveMigrationTest.StartImportDataToSourceWithEnv(true, nil, []string{uniqueKeyConflictCountFailpointEnv})
 	testutils.FatalIfError(t, err, "failed to start import data to source with count failpoint")
+
+	liveMigrationTest.targetContainer.ExecuteSqlsOnDB(
+		liveMigrationTest.config.TargetDB.DatabaseName, targetTCDeltaSQL...)
 
 	multiColumnUKChanges.Inserts += 1
 	err = liveMigrationTest.WaitForFallbackStreamingComplete(map[string]ChangesCount{
@@ -414,14 +494,14 @@ func TestLiveMigrationWithMultiColumnUniqueIndexConflictDetectionCases(t *testin
 	testutils.FatalIfError(t, err, "failed to wait for fallback streaming complete")
 
 	require.False(t, liveMigrationTest.GetImportToSourceRunner().IsStopped(),
-		"import should not exit during fallback streaming phase")
+		"import should keep running during fallback count failpoint mode")
 
-	failpointTriggered, err = testutils.WaitForFailpointMarker(uniqueKeyConflictFailpointMarker, 2*time.Second, 200*time.Millisecond)
-	if err != nil && !os.IsNotExist(err) {
-		testutils.FatalIfError(t, err, "failed to read unique key conflict failpoint marker")
-	}
-	require.False(t, failpointTriggered,
-		"unique key conflict detected; marker=%s", uniqueKeyConflictFailpointMarker)
+	// Same bounds as the forward true-positive phase: the target delta is the source delta shifted
+	// by multiColumnUKConflictTargetIDOffset.
+	requireFallbackConflictsInRange(t, liveMigrationTest, uniqueKeyConflictStatsPath, map[string][2]int{
+		`"test_schema"."test_multi_column_unique_index"`:      {500, 1500},
+		`"test_schema"."test_multi_column_unique_index_part"`: {500, 1500},
+	})
 
 	err = liveMigrationTest.ValidateDataConsistency(multiColumnUKTables, "id")
 	testutils.FatalIfError(t, err, "failed to validate data consistency")
@@ -1376,6 +1456,40 @@ FROM generate_series(1, 20) as i;`,
 
 }
 
+// caseSensitiveUKConflictDeltaSQL exercises unique-key conflict detection on the case-sensitive
+// unique indexes ("Id2") and (id1, "ID3") by reusing the value held by the anchor row id=2 across
+// a different PK (id=i), for i in [firstID, lastID]. Because id=2 and id=i land on different PK
+// channels, the importer must serialize them to avoid a transient UK violation.
+//
+// Two conflict shapes are generated per iteration:
+//
+//	UI conflict: move row id=2 off (2,2,2), insert row id=i reusing (2,2,2)
+//	DI conflict: delete row id=2, insert row id=i reusing (2,2,2)
+//
+// Every iteration resets the table back to {id=1, id=2}, so the batch is always valid on the
+// database it runs on, and each iteration yields 3 inserts, 2 updates and 3 deletes.
+func caseSensitiveUKConflictDeltaSQL(firstID, lastID int) string {
+	return fmt.Sprintf(`DO $$
+			DECLARE
+				i INTEGER;
+			BEGIN
+				FOR i IN %d..%d LOOP
+					-- UI conflict on ("Id2") and (id1,"ID3")
+					UPDATE test_schema.test_unique_key_on_case_sensitive_columns SET "Id2" = i, id1 = i, "ID3" = i WHERE id = 2;
+					INSERT INTO test_schema.test_unique_key_on_case_sensitive_columns (id, id1, "Id2", "ID3") VALUES (i, 2, 2, 2);
+					-- DU conflict
+					DELETE FROM test_schema.test_unique_key_on_case_sensitive_columns WHERE id = i;
+					UPDATE test_schema.test_unique_key_on_case_sensitive_columns SET "Id2" = 2, id1 = 2, "ID3" = 2 WHERE id = 2;
+
+					-- DI conflict on ("Id2") and (id1,"ID3")
+					DELETE FROM test_schema.test_unique_key_on_case_sensitive_columns WHERE id = 2;
+					INSERT INTO test_schema.test_unique_key_on_case_sensitive_columns (id, id1, "Id2", "ID3") VALUES (i, 2, 2, 2);
+					DELETE FROM test_schema.test_unique_key_on_case_sensitive_columns WHERE id = i;
+					INSERT INTO test_schema.test_unique_key_on_case_sensitive_columns (id, id1, "Id2", "ID3") VALUES (2, 2, 2, 2);
+				END LOOP;
+			END $$;`, firstID, lastID)
+}
+
 func TestLiveMigrationWithUniqueKeyConflictsOnCaseSensitiveColumns(t *testing.T) {
 	t.Parallel()
 	liveMigrationTest := NewLiveMigrationTest(t, &TestConfig{
@@ -1407,48 +1521,10 @@ func TestLiveMigrationWithUniqueKeyConflictsOnCaseSensitiveColumns(t *testing.T)
 		SourceSetupSchemaSQL: []string{
 			"ALTER TABLE test_schema.test_unique_key_on_case_sensitive_columns REPLICA IDENTITY FULL;",
 		},
-		SourceDeltaSQL: []string{
-			/*
-				Each loop iteration exercises unique-key conflict detection on the
-				case-sensitive unique indexes ("Id2") and (id1, "ID3") by reusing the
-				value held by the anchor row id=2 across a different PK (id=i). Because
-				id=2 and id=i land on different PK channels, the importer must serialize
-				them to avoid a transient UK violation on the target.
-
-				Two conflict shapes are generated per iteration:
-					UI conflict: move row id=2 off (2,2,2), insert row id=i reusing (2,2,2)
-					DI conflict: delete row id=2, insert row id=i reusing (2,2,2)
-
-				Every iteration fully resets the table back to {id=1, id=2}, so the batch
-				is always valid on the source (no persistent duplicate across iterations)
-				while keeping source and target consistent after conflict resolution.
-			*/
-			`DO $$
-			DECLARE
-				i INTEGER;
-			BEGIN
-				FOR i IN 3..502 LOOP
-					-- UI conflict on ("Id2") and (id1,"ID3")
-					UPDATE test_schema.test_unique_key_on_case_sensitive_columns SET "Id2" = i, id1 = i, "ID3" = i WHERE id = 2;
-					INSERT INTO test_schema.test_unique_key_on_case_sensitive_columns (id, id1, "Id2", "ID3") VALUES (i, 2, 2, 2);
-					-- DU conflict 
-					DELETE FROM test_schema.test_unique_key_on_case_sensitive_columns WHERE id = i;
-					UPDATE test_schema.test_unique_key_on_case_sensitive_columns SET "Id2" = 2, id1 = 2, "ID3" = 2 WHERE id = 2;
-
-					-- DI conflict on ("Id2") and (id1,"ID3")
-					DELETE FROM test_schema.test_unique_key_on_case_sensitive_columns WHERE id = 2;
-					INSERT INTO test_schema.test_unique_key_on_case_sensitive_columns (id, id1, "Id2", "ID3") VALUES (i, 2, 2, 2);
-					DELETE FROM test_schema.test_unique_key_on_case_sensitive_columns WHERE id = i;
-					INSERT INTO test_schema.test_unique_key_on_case_sensitive_columns (id, id1, "Id2", "ID3") VALUES (2, 2, 2, 2);
-				END LOOP;
-			END $$;`,
-		},
-		TargetDeltaSQL: []string{
-			// Plain inserts of brand-new rows: no unique-key conflicts, so the fallback
-			// stream (target -> source) must not detect any conflict.
-			`INSERT INTO test_schema.test_unique_key_on_case_sensitive_columns (id, id1, "Id2", "ID3")
-			VALUES (3, 3, 3, 3), (4, 4, 4, 4);`,
-		},
+		SourceDeltaSQL: []string{caseSensitiveUKConflictDeltaSQL(3, 502)},
+		// Same conflict shapes on fresh ids, so fall-back from a yb-amp target (streamed by pk) has
+		// conflicts to detect.
+		TargetDeltaSQL: []string{caseSensitiveUKConflictDeltaSQL(503, 1002)},
 		CleanupSQL: []string{
 			`DROP SCHEMA IF EXISTS test_schema CASCADE;`,
 		},
@@ -1465,12 +1541,6 @@ func TestLiveMigrationWithUniqueKeyConflictsOnCaseSensitiveColumns(t *testing.T)
 	testutils.FatalIfError(t, err, "failed to start export data")
 
 	table := `"test_schema"."test_unique_key_on_case_sensitive_columns"`
-
-	uniqueKeyConflictFailpointEnv := testutils.GetFailpointEnvVar(
-		"github.com/yugabyte/yb-voyager/yb-voyager/cmd/uniqueKeyConflictDetected=return(true)",
-	)
-	uniqueKeyConflictFailpointMarker := filepath.Join(
-		liveMigrationTest.GetCurrentExportDir(), "failpoints", "failpoint-unique-key-conflict-detected.log")
 
 	uniqueKeyConflictCountFailpointEnv := testutils.GetFailpointEnvVar(
 		`github.com/yugabyte/yb-voyager/yb-voyager/cmd/uniqueKeyConflictDetected=return("count")`,
@@ -1530,31 +1600,33 @@ func TestLiveMigrationWithUniqueKeyConflictsOnCaseSensitiveColumns(t *testing.T)
 	err = liveMigrationTest.StopImportDataToSource()
 	testutils.FatalIfError(t, err, "failed to stop import data to source")
 
+	// The fall-back importer only writes the stats file on its own first conflict, so a leftover
+	// forward-phase file would otherwise be read as fall-back conflicts.
+	require.NoError(t, os.Remove(uniqueKeyConflictStatsPath), "failed to remove forward-phase conflict stats")
+
 	err = liveMigrationTest.ExecuteTargetDelta()
 	testutils.FatalIfError(t, err, "failed to execute target delta")
 
-	// Fallback phase: use the crash-on-conflict failpoint and assert no conflict is detected.
-	err = liveMigrationTest.StartImportDataToSourceWithEnv(true, nil, []string{uniqueKeyConflictFailpointEnv})
-	testutils.FatalIfError(t, err, "failed to start import data to source")
+	err = liveMigrationTest.StartImportDataToSourceWithEnv(true, nil, []string{uniqueKeyConflictCountFailpointEnv})
+	testutils.FatalIfError(t, err, "failed to start import data to source with count failpoint")
 
 	err = liveMigrationTest.WaitForFallbackStreamingComplete(map[string]ChangesCount{
 		table: {
-			Inserts: 2,
-			Updates: 0,
-			Deletes: 0,
+			Inserts: 1500,
+			Updates: 1000,
+			Deletes: 1500,
 		},
 	}, 200, 5)
 	testutils.FatalIfError(t, err, "failed to wait for fallback streaming complete")
 
 	require.False(t, liveMigrationTest.GetImportToSourceRunner().IsStopped(),
-		"import should not exit during fallback streaming phase")
+		"import should keep running during fallback count failpoint mode")
 
-	failpointTriggered, err := testutils.WaitForFailpointMarker(uniqueKeyConflictFailpointMarker, 2*time.Second, 200*time.Millisecond)
-	if err != nil && !os.IsNotExist(err) {
-		testutils.FatalIfError(t, err, "failed to read unique key conflict failpoint marker")
-	}
-	require.False(t, failpointTriggered,
-		"unique key conflict detected during fallback; marker=%s", uniqueKeyConflictFailpointMarker)
+	requireFallbackCdcPartitionStrategyIsPkOnAmp(t, liveMigrationTest, `test_unique_key_on_case_sensitive_columns"`)
+	// Same bounds as the forward phase: the target delta repeats the source delta's 500 iterations.
+	requireFallbackConflictsInRange(t, liveMigrationTest, uniqueKeyConflictStatsPath, map[string][2]int{
+		table: {500, 2000},
+	})
 
 	err = liveMigrationTest.ValidateDataConsistency([]string{table}, "id")
 	testutils.FatalIfError(t, err, "failed to validate data consistency after fallback streaming")
