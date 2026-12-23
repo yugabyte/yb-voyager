@@ -2379,7 +2379,7 @@
     ],
     "iops_interval": 0,
     "migration_complexity": "HIGH",
-    "migration_complexity_explanation": "Found 21 Level 2 issue(s) and 13 Level 3 issue(s), resulting in HIGH migration complexity",
+    "migration_complexity_explanation": "Found 21 Level 2 issue(s) and 12 Level 3 issue(s), resulting in HIGH migration complexity",
     "schema_summary": {
       "DatabaseObjects": [
         {
@@ -2461,7 +2461,7 @@
           "TotalCount": 4
         },
         {
-          "InvalidCount": 5,
+          "InvalidCount": 4,
           "ObjectNames": "",
           "ObjectType": "EXTENSION",
           "TotalCount": 10
