@@ -6037,3 +6037,148 @@ func TestLiveMigrationExclusionConstraintUsesTablePartitioningOnAmp(t *testing.T
 	err = lm.WaitForCutoverComplete(0, 60)
 	testutils.FatalIfError(t, err, "failed to wait for cutover complete")
 }
+
+// TestLiveMigrationAmpFallbackForcesTablePartitioningOnPostgresSource pins that import data to
+// source after a cutover from yb-amp resolves auto per table, like import data to target does:
+// table for a unique index on an excluded column, an expression unique index and an exclusion
+// constraint, and pk for a plain unique index. The excluded column reaches import data to source
+// only through export data from target, which starts after import data to source and records its
+// excluded columns late, so a pk here would mean import data to source did not wait for them.
+func TestLiveMigrationAmpFallbackForcesTablePartitioningOnPostgresSource(t *testing.T) {
+	t.Parallel()
+	lm := NewLiveMigrationTest(t, &TestConfig{
+		SourceDB: ContainerConfig{
+			Type:         "postgresql",
+			ForLive:      true,
+			DatabaseName: "cdc_amp_fallback_forced_table",
+		},
+		TargetDB: ContainerConfig{
+			Type:         "yugabytedb",
+			DatabaseName: "cdc_amp_fallback_forced_table",
+		},
+		SchemaNames: []string{"test_schema"},
+		SchemaSQL: []string{
+			`CREATE SCHEMA IF NOT EXISTS test_schema;
+			CREATE TABLE test_schema.excluded_uk (
+				id int PRIMARY KEY,
+				code text UNIQUE,
+				note text
+			);
+			CREATE TABLE test_schema.expression_uk (
+				id int PRIMARY KEY,
+				email text
+			);
+			CREATE UNIQUE INDEX expression_uk_lower_email ON test_schema.expression_uk (lower(email));
+			CREATE TABLE test_schema.exclusion (
+				id int PRIMARY KEY,
+				slot int,
+				EXCLUDE USING btree (slot WITH =)
+			);
+			CREATE TABLE test_schema.plain_uk (
+				id int PRIMARY KEY,
+				val text UNIQUE
+			);`,
+		},
+		SourceSetupSchemaSQL: []string{
+			`ALTER TABLE test_schema.excluded_uk REPLICA IDENTITY FULL;`,
+			`ALTER TABLE test_schema.expression_uk REPLICA IDENTITY FULL;`,
+			`ALTER TABLE test_schema.exclusion REPLICA IDENTITY FULL;`,
+			`ALTER TABLE test_schema.plain_uk REPLICA IDENTITY FULL;`,
+		},
+		InitialDataSQL: []string{
+			`INSERT INTO test_schema.excluded_uk SELECT i, 'code ' || i, 'note ' || i FROM generate_series(1, 10) i;`,
+			`INSERT INTO test_schema.expression_uk SELECT i, 'user' || i || '@example.com' FROM generate_series(1, 10) i;`,
+			`INSERT INTO test_schema.exclusion SELECT i, i FROM generate_series(1, 10) i;`,
+			`INSERT INTO test_schema.plain_uk SELECT i, 'val ' || i FROM generate_series(1, 10) i;`,
+		},
+		// The excluded code is not streamed back, so the insert leaves it NULL on both sides.
+		TargetDeltaSQL: []string{
+			`INSERT INTO test_schema.excluded_uk VALUES (11, NULL, 'note 11');`,
+			`DELETE FROM test_schema.excluded_uk WHERE id = 1;`,
+			`INSERT INTO test_schema.expression_uk VALUES (11, 'user11@example.com');`,
+			`DELETE FROM test_schema.expression_uk WHERE id = 1;`,
+			`INSERT INTO test_schema.exclusion VALUES (11, 11);`,
+			`DELETE FROM test_schema.exclusion WHERE id = 1;`,
+			`INSERT INTO test_schema.plain_uk VALUES (11, 'val 11');`,
+			`UPDATE test_schema.plain_uk SET val = 'val 2 updated' WHERE id = 2;`,
+			`DELETE FROM test_schema.plain_uk WHERE id = 1;`,
+		},
+		CleanupSQL: []string{
+			`DROP SCHEMA IF EXISTS test_schema CASCADE;`,
+		},
+	})
+	if !lm.targetIsYugabyteDBAmp() {
+		t.Skip("fall-back streams only by table unless the target is yugabytedb-amp, and only yb-amp supports EXCLUDE")
+	}
+	defer lm.Cleanup()
+
+	err := lm.SetupContainers(context.Background())
+	testutils.FatalIfError(t, err, "failed to setup containers")
+	err = lm.SetupSchema()
+	testutils.FatalIfError(t, err, "failed to setup schema")
+
+	err = lm.StartExportData(true, map[string]string{"--exclude-column-list": "test_schema.excluded_uk:code"})
+	testutils.FatalIfError(t, err, "failed to start export data")
+	err = lm.StartImportData(true, nil)
+	testutils.FatalIfError(t, err, "failed to start import data")
+
+	tables := []string{
+		`"test_schema"."excluded_uk"`,
+		`"test_schema"."expression_uk"`,
+		`"test_schema"."exclusion"`,
+		`"test_schema"."plain_uk"`,
+	}
+	err = lm.WaitForSnapshotComplete(map[string]int64{
+		tables[0]: 10,
+		tables[1]: 10,
+		tables[2]: 10,
+		tables[3]: 10,
+	}, 120)
+	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
+
+	expectedStrategies := map[string]string{
+		tables[0]: cmd.PARTITION_BY_TABLE,
+		tables[1]: cmd.PARTITION_BY_TABLE,
+		tables[2]: cmd.PARTITION_BY_TABLE,
+		tables[3]: cmd.PARTITION_BY_PK,
+	}
+	require.Equal(t, expectedStrategies, cdcStrategiesByTable(t, lm), "import data to target strategies")
+
+	err = lm.InitiateCutoverToTarget(true, nil)
+	testutils.FatalIfError(t, err, "failed to initiate cutover to target")
+	err = lm.WaitForCutoverComplete(0, 60)
+	testutils.FatalIfError(t, err, "failed to wait for cutover complete")
+
+	err = lm.ExecuteTargetDelta()
+	testutils.FatalIfError(t, err, "failed to execute target delta")
+	err = lm.WaitForFallbackStreamingComplete(map[string]ChangesCount{
+		tables[0]: {Inserts: 1, Updates: 0, Deletes: 1},
+		tables[1]: {Inserts: 1, Updates: 0, Deletes: 1},
+		tables[2]: {Inserts: 1, Updates: 0, Deletes: 1},
+		tables[3]: {Inserts: 1, Updates: 1, Deletes: 1},
+	}, 180, 5)
+	testutils.FatalIfError(t, err, "failed to wait for fall-back streaming complete")
+
+	require.Equal(t, expectedStrategies, fallbackCdcStrategiesByTable(t, lm), "import data to source strategies")
+
+	err = lm.ValidateDataConsistency(tables, "id")
+	testutils.FatalIfError(t, err, "source does not match target after fall-back streaming")
+
+	err = lm.InitiateCutoverToSource(nil)
+	testutils.FatalIfError(t, err, "failed to initiate cutover to source")
+	err = lm.WaitForCutoverSourceComplete(0, 100)
+	testutils.FatalIfError(t, err, "failed to wait for cutover to source complete")
+}
+
+func fallbackCdcStrategiesByTable(t *testing.T, lm *LiveMigrationTest) map[string]string {
+	t.Helper()
+	require.NoError(t, lm.InitMetaDB(), "failed to initialize meta db")
+	importDataToSourceStatus, err := lm.GetMetaDB().GetImportDataToSourceStatusRecord()
+	require.NoError(t, err, "failed to get import data to source status record")
+	require.NotNil(t, importDataToSourceStatus, "import data to source should persist its cdc partition strategy for a yb-amp target")
+	strategies := map[string]string{}
+	for table, partitionKey := range importDataToSourceStatus.TableToCDCPartitionKey {
+		strategies[table] = partitionKey.Strategy
+	}
+	return strategies
+}

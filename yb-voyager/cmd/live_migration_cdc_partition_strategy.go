@@ -94,7 +94,7 @@ func prepareCdcPartitionKey(tableNames []sqlname.NameTuple, tableToUniqueIndexes
 // change, because the persisted map can predate the excluded-column guardrails: a migration started
 // on an older voyager may have saved pk for a table that the first run now resolves to table (#3962).
 // A changed override cannot fix it either, since diffCdcPartitioningStrategy rejects any change to a
-// persisted strategy, so the error points at --start-clean.
+// persisted strategy, so the error points at a fresh import.
 func validatePersistedCdcPartitionKeysForExcludedColumns(persisted map[string]metadb.CDCPartitionKey, tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) error {
 	excludeColumnList, err := getExportExcludeColumnList()
 	if err != nil {
@@ -125,8 +125,7 @@ func validatePersistedCdcPartitionKeysForExcludedColumns(persisted map[string]me
 	}
 	if len(problems) > 0 {
 		return goerrors.Errorf("the cdc-partition-key persisted when import data started cannot stream these tables:\n  %s\n"+
-			"The cdc-partition-key cannot change after import data has started. "+
-			"Re-run import data with --start-clean.", strings.Join(problems, "\n  "))
+			"The cdc-partition-key cannot change after import data has started. %s", strings.Join(problems, "\n  "), cdcPartitionKeyChangeHint())
 	}
 	return nil
 }
@@ -227,6 +226,15 @@ func cdcPartitionStrategiesSupportedForCurrentImport() (bool, error) {
 		return false, err
 	}
 	return importDataStatus != nil && importDataStatus.CdcPartitioningStrategyConfig != "", nil
+}
+
+// cdcPartitionKeyChangeHint is the way out of a rejected cdc-partition-key change. Import data to source
+// has no --start-clean: it cannot reapply the changes it already applied to the source.
+func cdcPartitionKeyChangeHint() string {
+	if importerRole == SOURCE_DB_IMPORTER_ROLE {
+		return "Re-run import data to source with the cdc-partition-key, cdc-partition-key-overrides and table list it started with."
+	}
+	return "Use --start-clean to start a fresh import with the new configuration."
 }
 
 func getImportDataStatusRecordForImporterRole() (*metadb.ImportDataStatusRecord, error) {
@@ -697,15 +705,15 @@ func diffCdcPartitioningStrategy(
 	errorMsg := ""
 	if len(missingInStored) > 0 {
 		sort.Strings(missingInStored)
-		errorMsg += fmt.Sprintf("cdc-partition-key-overrides: table %s is in the current import table list but was not part of the original import; use --start-clean to start a fresh import with the new configuration\n", strings.Join(missingInStored, ", "))
+		errorMsg += fmt.Sprintf("cdc-partition-key-overrides: table %s is in the current import table list but was not part of the original import. %s\n", strings.Join(missingInStored, ", "), cdcPartitionKeyChangeHint())
 	}
 	if len(missingInResolved) > 0 {
 		sort.Strings(missingInResolved)
-		errorMsg += fmt.Sprintf("cdc-partition-key-overrides: table %s was part of the original import but is missing from the current import table list; use --start-clean to start a fresh import with the new configuration\n", strings.Join(missingInResolved, ", "))
+		errorMsg += fmt.Sprintf("cdc-partition-key-overrides: table %s was part of the original import but is missing from the current import table list. %s\n", strings.Join(missingInResolved, ", "), cdcPartitionKeyChangeHint())
 	}
 	if len(changed) > 0 {
 		sort.Strings(changed)
-		errorMsg += fmt.Sprintf("changing cdc-partition-key / cdc-partition-key-overrides is not allowed after the import data has started; effective strategy changed for: %s.\nUse --start-clean to start a fresh import with the new configuration.", strings.Join(changed, "; "))
+		errorMsg += fmt.Sprintf("changing cdc-partition-key / cdc-partition-key-overrides is not allowed after the import data has started; effective strategy changed for: %s.\n%s", strings.Join(changed, "; "), cdcPartitionKeyChangeHint())
 	}
 	if errorMsg != "" {
 		return goerrors.Errorf("change in cdc-partition-key-overrides in between runs detected: %s", errorMsg)
