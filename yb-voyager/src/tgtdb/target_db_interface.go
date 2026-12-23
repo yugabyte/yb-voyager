@@ -82,7 +82,7 @@ type TargetDB interface {
 	// migration, so conflict detection never runs for them.
 	GetTableToUniqueIndexesMap(tableList []sqlname.NameTuple) (*utils.StructMap[sqlname.NameTuple, []UniqueIndex], error)
 
-	GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error)
+	GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error)
 	ExecuteBatch(migrationUUID uuid.UUID, batch *EventBatch) error
 	GetListOfTableAttributes(tableNameTup sqlname.NameTuple) ([]string, error)
 	FindBestMatchingTargetColumnName(columnName string, targetTableColumns []string) (string, error)

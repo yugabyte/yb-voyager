@@ -744,7 +744,7 @@ func (pg *TargetPostgreSQL) GetNonEmptyTables(tables []sqlname.NameTuple) []sqln
 	return result
 }
 
-func (pg *TargetPostgreSQL) GetTablesHavingExpressionUniqueIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
+func (pg *TargetPostgreSQL) GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
 	panic("not implemented")
 }
 

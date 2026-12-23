@@ -127,7 +127,7 @@ TODO: handle upgrade scenario for PG/Oracle pk->table change
 func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
 	tablePartitionKeyMap := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 
-	if shouldForceTablePartitioning(importerRole, sourceDBType, tconf.TargetDBType) {
+	if shouldForceTablePartitioning(importerRole, sourceDBType) {
 		//TODO: remove this and just handle this in auto resolveEffectiveCdcPartitionKeys
 		for _, t := range tableNames {
 			tablePartitionKeyMap.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
@@ -166,7 +166,7 @@ func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.
 	return tablePartitionKeyMap, nil
 }
 
-func shouldForceTablePartitioning(importerRole string, sourceDBType string, targetDBType string) bool {
+func shouldForceTablePartitioning(importerRole string, sourceDBType string) bool {
 	if importerRole != TARGET_DB_IMPORTER_ROLE {
 		//For PG/ORacle source/source-replica, using partitioning by table since there won't be any huge difference in
 		// performance between the two strategies for single node databases like PG/Oracle
@@ -188,7 +188,6 @@ func resolveEffectiveCdcPartitionKeys(
 	overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride],
 	exprUKSet *utils.StructMap[sqlname.NameTuple, bool],
 	generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn],
-	targetDBType string,
 	excludeColumnList *utils.StructMap[sqlname.NameTuple, []string],
 	tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex],
 ) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
@@ -211,7 +210,7 @@ func resolveEffectiveCdcPartitionKeys(
 
 	switch globalKey {
 	case "auto":
-		if shouldForceTablePartitioning(importerRole, sourceDBType, targetDBType) {
+		if shouldForceTablePartitioning(importerRole, sourceDBType) {
 			for _, t := range tableNames {
 				result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
 			}
@@ -327,7 +326,7 @@ func needsNonTablePartitionKeyChecks(cdcPartitionKey string, overrides *utils.St
 // if so, the reason, worded to follow "because" in an error message.
 func shouldForceTablePartitioningForTable(table sqlname.NameTuple, exprUKSet *utils.StructMap[sqlname.NameTuple, bool], generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn], excludeColumnList *utils.StructMap[sqlname.NameTuple, []string], tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) (bool, string) {
 	if _, ok := exprUKSet.Get(table); ok {
-		return true, "it has an expression-based unique index"
+		return true, "it has an expression-based unique index or an exclusion constraint"
 	}
 	if tableHasUniqueIndexOnGenerated(generatedStoredCols, table) {
 		return true, "it has a unique index on a stored generated column"
@@ -418,7 +417,7 @@ func computeCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple, isFi
 	if err != nil {
 		return nil, nil, err
 	}
-	tableToPartitionKeyOverrideMap, err := resolveEffectiveCdcPartitionKeys(tableNames, cdcPartitionKey, overrides, exprUKSet, generatedStoredCols, tconf.TargetDBType, excludeColumnList, tableToUniqueIndexes)
+	tableToPartitionKeyOverrideMap, err := resolveEffectiveCdcPartitionKeys(tableNames, cdcPartitionKey, overrides, exprUKSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes)
 
 	if err != nil {
 		return nil, nil, err
@@ -608,9 +607,9 @@ func getExpressionUniqueIndexTables(tableNames []sqlname.NameTuple) ([]sqlname.N
 		return nil, nil
 	}
 	//returns a list of catalog table names, in case partitions it return catalog leaf partitions names and root table names
-	expressionUniqueIndexTables, err := tdb.GetTablesHavingExpressionUniqueIndexes(tableNames, true)
+	expressionUniqueIndexTables, err := tdb.GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames, true)
 	if err != nil {
-		return nil, fmt.Errorf("error getting tables having expression or normal unique indexes: %w", err)
+		return nil, fmt.Errorf("error getting tables having expression unique indexes or exclusion constraints: %w", err)
 	}
 
 	return expressionUniqueIndexTables, nil
