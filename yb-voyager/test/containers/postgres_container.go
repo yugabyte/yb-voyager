@@ -54,7 +54,7 @@ func (pg *PostgresContainer) Start(ctx context.Context) (err error) {
 		}
 
 		// Wait for it to accept connections again
-		return pingDatabase("pgx", pg.GetConnectionString())
+		return pg.pingDefaultDB()
 	}
 
 	if pg.MTLS != nil {
@@ -119,7 +119,7 @@ func (pg *PostgresContainer) Start(ctx context.Context) (err error) {
 		return fmt.Errorf("failed to start postgres container: %w", err)
 	}
 
-	err = pingDatabase("pgx", pg.GetConnectionString())
+	err = pg.pingDefaultDB()
 	if err != nil {
 		return fmt.Errorf("failed to ping postgres container: %w", err)
 	}
@@ -252,13 +252,31 @@ func (pg *PostgresContainer) ExecuteSqls(sqls ...string) {
 	}
 }
 
-func (pg *PostgresContainer) getConnWithDefaultDB() (*pgx.Conn, error) {
+// defaultDBConnectionString points at the postgres database, which every container has. Tests that
+// share a container each SetConfig their own DBName, which may not be created yet.
+func (pg *PostgresContainer) defaultDBConnectionString() (string, error) {
+	config := pg.GetConfig()
 	host, port, err := pg.GetHostPort()
 	if err != nil {
-		return nil, fmt.Errorf("failed to get host port for postgres connection string: %w", err)
+		return "", fmt.Errorf("failed to get host port for postgres connection string: %w", err)
 	}
-	connStr := withConnQuery(fmt.Sprintf("postgresql://%s:%s@%s:%d/%s", pg.User, pg.Password, host, port, "postgres"),
-		sslQueryParams(pg.MTLS))
+	return withConnQuery(fmt.Sprintf("postgresql://%s:%s@%s:%d/%s", config.User, config.Password, host, port, "postgres"),
+		sslQueryParams(config.MTLS)), nil
+}
+
+func (pg *PostgresContainer) pingDefaultDB() error {
+	connStr, err := pg.defaultDBConnectionString()
+	if err != nil {
+		return err
+	}
+	return pingDatabase("pgx", connStr)
+}
+
+func (pg *PostgresContainer) getConnWithDefaultDB() (*pgx.Conn, error) {
+	connStr, err := pg.defaultDBConnectionString()
+	if err != nil {
+		return nil, err
+	}
 	conn, err := pgx.Connect(context.Background(), connStr)
 	if err != nil {
 		return nil, fmt.Errorf("failed to connect to postgres: %w", err)
@@ -450,7 +468,7 @@ func (pg *PostgresContainer) startWithMTLS(ctx context.Context) (err error) {
 		printContainerLogs(pg.container)
 		return fmt.Errorf("failed to start mTLS postgres container: %w", err)
 	}
-	err = pingDatabase("pgx", pg.GetConnectionString())
+	err = pg.pingDefaultDB()
 	if err != nil {
 		return fmt.Errorf("failed to ping mTLS postgres container: %w", err)
 	}
