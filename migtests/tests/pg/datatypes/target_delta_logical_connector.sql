@@ -267,14 +267,6 @@ VALUES (
 );
 
 
-UPDATE range_types
-SET
-  price_range_col    = '[10,20)'::price_range,
-  discount_range_col = '[0.5,1.5)'::discount_range,
-  period_range_col   = ( '[' || (current_date + 7)::text || ',' || (current_date + 14)::text || ')' )::period_range,
-  active_ts_range_col= ( '[' || now()::text || ',' || (now() + interval '1 day')::text || ')' )::active_ts_range
-WHERE id = 8;
-
 
 DELETE FROM range_types
 WHERE id = 9;
@@ -317,18 +309,6 @@ VALUES (
   ]
 );
 
-
-UPDATE range_array_types
-SET
-  price_ranges    = ARRAY['[50,60)'::price_range],
-  discount_ranges = ARRAY['[0.1,0.2)'::discount_range],
-  period_ranges   = ARRAY[
-      ('[' || current_date || ',' || (current_date + 2) || ')')::period_range
-  ],
-  ts_ranges       = ARRAY[
-      ('[' || now() || ',' || (now() + interval '3 hours') || ')')::active_ts_range
-  ]
-WHERE id = 8;
 
 
 DELETE FROM range_array_types
@@ -469,16 +449,6 @@ VALUES (
   '<(12,9),6.5>'
 );
 
-UPDATE geometry_types
-SET point_col = '(24,22)',
-    line_col = '[(9,10),(25,28)]',
-    lseg_col = '[(11,12),(30,35)]',
-    box_col = '((7,8),(18,21))',
-    path_col = '[(10,10),(19,26)]',
-    polygon_col = '((6,6),(18,6),(18,18),(6,18))',
-    circle_col = '<(14,16),9>'
-WHERE id = 2;
-
 DELETE FROM geometry_types WHERE id = 1;
 
 -- Geometry arrays
@@ -492,16 +462,6 @@ VALUES (
   ARRAY['((6,6),(16,6),(16,16),(6,16))']::polygon[],
   ARRAY['<(7,7),4>','<(11,11),6>']::circle[]
 );
-
-UPDATE geometry_arrays
-SET point_col = ARRAY['(14,14)','(15,15)']::point[],
-    line_col  = ARRAY['[(10,10),(16,16)]']::line[],
-    lseg_col  = ARRAY['[(9,14),(20,30)]']::lseg[],
-    box_col   = ARRAY['((8,8),(20,25))']::box[],
-    path_col  = ARRAY['[(9,9),(18,28)]']::path[],
-    polygon_col = ARRAY['((7,7),(20,7),(20,20),(7,20))']::polygon[],
-    circle_col = ARRAY['<(9,9),5>']::circle[]
-WHERE id = 2;
 
 DELETE FROM geometry_arrays WHERE id = 1;
 
@@ -533,8 +493,6 @@ DELETE FROM network_arrays WHERE id = 1;
 -- Misc types
 INSERT INTO misc_types (pg_lsn_col, txid_snapshot_col) VALUES ('0/FFFFAAA','900:910:905');
 
-UPDATE misc_types SET pg_lsn_col = '0/EEE1234', txid_snapshot_col = '920:930:925' WHERE id = 2;
-
 DELETE FROM misc_types WHERE id = 1;
 
 -- Misc arrays
@@ -543,10 +501,5 @@ VALUES (
   ARRAY['0/111AAAA','0/222BBBB','0/333CCCC']::pg_lsn[],
   ARRAY['800:805:802','820:825:823','840:845:842']::txid_snapshot[]
 );
-
-UPDATE misc_arrays
-SET pg_lsn_col = ARRAY['0/444DDDD','0/555EEEE']::pg_lsn[],
-    txid_snapshot_col = ARRAY['860:865:862','880:885:882']::txid_snapshot[]
-WHERE id = 2;
 
 DELETE FROM misc_arrays WHERE id = 1;

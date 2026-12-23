@@ -58,6 +58,11 @@ source ${SCRIPTS}/${SOURCE_DB_TYPE}/ff_env.sh
 
 source ${SCRIPTS}/yugabytedb/env.sh
 
+if target_is_yugabytedb_amp; then
+	echo "ERROR: fall-forward is not supported for --target-db-type yugabytedb-amp."
+	exit 1
+fi
+
 # Handling for config generation
 if [ "${run_via_config_file}" = true ]; then
 	CONFIG_TEMPLATE="${SCRIPTS}/config-templates/live-migration-with-fall-forward.yaml"
@@ -89,7 +94,7 @@ main() {
 	fi
 	./init-db
 
-	if [ "${SOURCE_DB_TYPE}" = "postgresql" ] && ! target_is_yugabytedb_amp; then
+	if [ "${SOURCE_DB_TYPE}" = "postgresql" ]; then
 		step "Creating pg_stat_statements for the compare-performance command"
 		run_psql ${SOURCE_DB_NAME} "CREATE EXTENSION IF NOT EXISTS pg_stat_statements;"
 	fi
@@ -321,8 +326,7 @@ main() {
 	verify_report ${expected_file} ${actual_file}
 
 	step "Run performance comparison."
-	# compare-performance refuses any target other than YugabyteDB.
-	if [ "${SOURCE_DB_TYPE}" = "postgresql" ] && ! target_is_yugabytedb_amp; then
+	if [ "${SOURCE_DB_TYPE}" = "postgresql" ]; then
 		compare_performance || {
 			cat_log_file "yb-voyager-compare-performance.log"
 		}

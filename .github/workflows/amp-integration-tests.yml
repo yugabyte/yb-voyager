@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        test-tags: [integration_live_migration, integration_live_migration_with_failpoint]
+        test-tags: [integration_live_migration, integration_live_migration_with_failpoint, failpoint_export, failpoint_import, failpoint_cutover]
 
     runs-on: ubuntu-22.04
 
@@ -52,13 +52,30 @@ jobs:
       with:
         go-version: ${{ needs.prepare-versions.outputs.go_version }}
 
+    - name: Install Byteman
+      if: ${{ matrix.test-tags == 'failpoint_export' }}
+      run: |
+        BYTEMAN_VERSION="4.0.22"
+        cd /tmp
+        MAVEN_URL="https://repo1.maven.org/maven2/org/jboss/byteman/byteman-download/${BYTEMAN_VERSION}/byteman-download-${BYTEMAN_VERSION}-bin.zip"
+        GITHUB_URL="https://github.com/bytemanproject/byteman/releases/download/v${BYTEMAN_VERSION}/byteman-download-${BYTEMAN_VERSION}-bin.zip"
+        wget --tries=3 --waitretry=2 -O byteman.zip "$MAVEN_URL" || \
+        wget --tries=3 --waitretry=2 -O byteman.zip "$GITHUB_URL"
+        if [ ! -s byteman.zip ]; then
+          echo "::error::All download sources failed!"
+          exit 1
+        fi
+        unzip -q byteman.zip
+        DIR_NAME=$(ls -d byteman* | head -n 1)
+        echo "BYTEMAN_JAR=/tmp/${DIR_NAME}/lib/byteman.jar" >> $GITHUB_ENV
+
     - name: Install failpoint-ctl
-      if: ${{ matrix.test-tags == 'integration_live_migration_with_failpoint' }}
+      if: ${{ contains(matrix.test-tags, 'failpoint') }}
       run: |
         go install github.com/pingcap/failpoint/failpoint-ctl@latest
 
     - name: Enable failpoint code generation
-      if: ${{ matrix.test-tags == 'integration_live_migration_with_failpoint' }}
+      if: ${{ contains(matrix.test-tags, 'failpoint') }}
       run: |
         cd yb-voyager
         failpoint-ctl enable
@@ -90,7 +107,7 @@ jobs:
     # The tests are written against a YugabyteDB target. LIVE_MIGRATION_TEST_TARGET_DB_TYPE switches their
     # target to the fake AMP container (PostgreSQL 19 + a yb_amp.* setting, see
     # yb-voyager/test/containers/fake_yb_amp) and skips the flows AMP refuses: fall-forward, iterative cutover
-    # and the mTLS-only YugabyteDB container.
+    # and the mTLS-only YugabyteDB container. Tests that need a failpoint only the YugabyteDB driver injects skip themselves.
     - name: Run Integration Tests (${{ matrix.test-tags }}, target yugabytedb-amp)
       env:
         LIVE_MIGRATION_TEST_TARGET_DB_TYPE: yugabytedb-amp
@@ -107,7 +124,7 @@ jobs:
         fi
 
     - name: Cleanup failpoint code
-      if: ${{ matrix.test-tags == 'integration_live_migration_with_failpoint' }}
+      if: ${{ contains(matrix.test-tags, 'failpoint') }}
       run: |
         cd yb-voyager
         failpoint-ctl disable

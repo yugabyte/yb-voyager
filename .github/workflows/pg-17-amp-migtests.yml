@@ -130,6 +130,7 @@ jobs:
       # Not run here, because their checks expect YugabyteDB results (until AMP-specific expectations are added):
       # the sample-schema tests (expected_failed.sql of DDL YugabyteDB rejects), and misc-objects-2 and
       # hasura-ecommerce (YugabyteDB version gates). Fall-forward and the gRPC connector are refused for AMP.
+      # case-sensitivity-single-table only exports data and never imports it, so it does not exercise the target.
 
       - name: "TEST: pg-table-list-flags-test (table-list and exclude-table-list)"
         if: ${{ !cancelled() && matrix.test_group == 'offline' }}

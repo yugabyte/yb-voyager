@@ -217,6 +217,27 @@ func assertAmpTablesHaveFullReplicaIdentity(t *testing.T, lm *LiveMigrationTest)
 	testutils.FatalIfError(t, err, "failed to read replica identity of the AMP tables")
 }
 
+// startAmpImportDataToSourceReplicaOnSource starts import data to source-replica with the source
+// database standing in for the replica. It is stored on lm so that Cleanup stops it if the test fails first.
+func startAmpImportDataToSourceReplicaOnSource(t *testing.T, lm *LiveMigrationTest) *testutils.VoyagerCommandRunner {
+	sourceConfig := lm.GetSourceContainer().GetConfig()
+	sourceHost, sourcePort, err := lm.GetSourceContainer().GetHostPort()
+	require.NoError(t, err)
+	importToSourceReplica := testutils.NewVoyagerCommandRunner(nil, "import data to source-replica", []string{
+		"--export-dir", lm.exportDir,
+		"--source-replica-db-host", sourceHost,
+		"--source-replica-db-port", strconv.Itoa(sourcePort),
+		"--source-replica-db-user", sourceConfig.User,
+		"--source-replica-db-password", sourceConfig.Password,
+		"--source-replica-db-name", sourceConfig.DBName,
+		"--disable-pb", "true",
+		"--yes",
+	}, nil, true).WithT(t)
+	require.NoError(t, importToSourceReplica.Run())
+	lm.sourceReplicaImportCmd = importToSourceReplica
+	return importToSourceReplica
+}
+
 func validateAmpDataConsistency(t *testing.T, lm *LiveMigrationTest) {
 	for _, table := range ampFallbackTables {
 		err := lm.ValidateDataConsistency([]string{table.name}, table.orderBy)
@@ -422,22 +443,8 @@ func TestAmpLiveMigrationFallbackGuardrails(t *testing.T) {
 	err = lm.WaitForSnapshotComplete(map[string]int64{ampOrdersTable: 10}, 120)
 	testutils.FatalIfError(t, err, "failed to wait for snapshot complete")
 
-	// The source database stands in for the replica: the refusal comes before any replica access.
-	sourceConfig := lm.GetSourceContainer().GetConfig()
-	sourceHost, sourcePort, err := lm.GetSourceContainer().GetHostPort()
-	require.NoError(t, err)
-	importToSourceReplica := testutils.NewVoyagerCommandRunner(nil, "import data to source-replica", []string{
-		"--export-dir", lm.exportDir,
-		"--source-replica-db-host", sourceHost,
-		"--source-replica-db-port", strconv.Itoa(sourcePort),
-		"--source-replica-db-user", sourceConfig.User,
-		"--source-replica-db-password", sourceConfig.Password,
-		"--source-replica-db-name", sourceConfig.DBName,
-		"--disable-pb", "true",
-		"--yes",
-	}, nil, true).WithT(t)
-	err = importToSourceReplica.Run()
-	require.NoError(t, err)
+	// The refusal comes before any replica access, so the source can stand in for the replica.
+	importToSourceReplica := startAmpImportDataToSourceReplicaOnSource(t, lm)
 	// Bounded wait: if the refusal regressed, the import would run instead of exiting.
 	err = importToSourceReplica.WaitForAsyncCompletion(2*time.Minute, 30*time.Second)
 	require.Error(t, err)
@@ -493,22 +500,8 @@ func TestAmpLiveMigrationFallForwardBeforeImportDataRefused(t *testing.T) {
 	err = lm.StartExportData(true, nil)
 	testutils.FatalIfError(t, err, "failed to start export data")
 
-	// The source database stands in for the replica: the import is stopped once fall-forward is enabled.
-	sourceConfig := lm.GetSourceContainer().GetConfig()
-	sourceHost, sourcePort, err := lm.GetSourceContainer().GetHostPort()
-	require.NoError(t, err)
-	importToSourceReplica := testutils.NewVoyagerCommandRunner(nil, "import data to source-replica", []string{
-		"--export-dir", lm.exportDir,
-		"--source-replica-db-host", sourceHost,
-		"--source-replica-db-port", strconv.Itoa(sourcePort),
-		"--source-replica-db-user", sourceConfig.User,
-		"--source-replica-db-password", sourceConfig.Password,
-		"--source-replica-db-name", sourceConfig.DBName,
-		"--disable-pb", "true",
-		"--yes",
-	}, nil, true).WithT(t)
-	err = importToSourceReplica.Run()
-	require.NoError(t, err)
+	// The import is stopped once fall-forward is enabled, so the source can stand in for the replica.
+	importToSourceReplica := startAmpImportDataToSourceReplicaOnSource(t, lm)
 	require.NoError(t, lm.InitMetaDB())
 	require.Eventually(t, func() bool {
 		msr, err := lm.GetMetaDB().GetMigrationStatusRecord()

@@ -146,6 +146,12 @@ func (lm *LiveMigrationTest) targetIsYugabyteDBAmp() bool {
 	return lm.config.TargetDB.Type == testcontainers.YUGABYTEDB_AMP
 }
 
+func (lm *LiveMigrationTest) skipOnYugabyteDBAmp(reason string) { //nolint:unused // only called from failpoint_import and failpoint_cutover tests
+	if lm.targetIsYugabyteDBAmp() {
+		lm.t.Skipf("%s for target %s", reason, testcontainers.YUGABYTEDB_AMP)
+	}
+}
+
 // SetupContainers starts source and (optionally) target and source-replica containers
 func (lm *LiveMigrationTest) SetupContainers(ctx context.Context) error {
 	lm.t.Logf("Setting up containers")
@@ -878,7 +884,6 @@ func (lm *LiveMigrationTest) WaitForArchiveChangesComplete(archiveChangesTimeout
 	return nil
 }
 
-// InitiateCutover initiates cutover to target
 // setReplicaIdentityFullOnTarget does what import schema does for an AMP target: the fall-back exporter streams
 // from AMP with the PostgreSQL connector, which needs REPLICA IDENTITY FULL. These tests create the target
 // schema directly from SchemaSQL, so it is not there otherwise. Tests that run import schema (SkipTargetSchemaSetup)

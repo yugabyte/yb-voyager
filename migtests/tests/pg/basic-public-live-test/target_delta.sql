@@ -1,4 +1,4 @@
-insert into x values(9,10);
+insert into x values(9,9);
 insert into x values(11,15);
 update x set id2=10 where id=9;
 delete from x where id=5;
@@ -10,11 +10,11 @@ insert into x values(100,5);
 
 -- DELETE-INSERT CONFLICT
 DELETE FROM user_table WHERE id = 9;
-INSERT INTO user_table (id, email) VALUES (1, 'user1@example.com');
+INSERT INTO user_table (id, email, status) VALUES (1, 'user1@example.com', 'inactive');
 
 -- UPDATE-INSERT CONFLICT
 UPDATE user_table SET email = 'updated_twice_user2@example.com' WHERE id = 2;
-INSERT INTO user_table (id, email) VALUES (11, 'updated_user2@example.com');
+INSERT INTO user_table (id, email, status) VALUES (11, 'updated_user2@example.com', 'inactive');
 
 -- DELETE-UPDATE CONFLICT
 DELETE FROM user_table WHERE id = 5;

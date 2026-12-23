@@ -755,11 +755,6 @@ get_expected_event_count() {
             return 0
             ;;
         "target")
-            # Fall-back from yugabytedb-amp uses the PostgreSQL connector, which does not export an update that changes no exported column value.
-            if target_is_yugabytedb_amp && jq -e 'has("target_delta_events_amp")' "$metadata_file" >/dev/null 2>&1; then
-                jq -r '.target_delta_events_amp' "$metadata_file"
-                return 0
-            fi
             if [ "${USE_YB_GRPC_CONNECTOR}" != true ] \
                && jq -e 'has("target_delta_events_logical_replication")' "$metadata_file" >/dev/null 2>&1; then
                 jq -r '.target_delta_events_logical_replication' "$metadata_file"
@@ -859,7 +854,7 @@ wait_for_exporter_event() {
 
         if [ $elapsed -ge $timeout_seconds ]; then
             echo "Timeout reached (${timeout_seconds}s). Sufficient ${exporter_db} events not detected."
-            cat "${EXPORT_DIR}/reports/data-migration-report.json"
+            cat "${EXPORT_DIR}/reports/data-migration-report.json" || echo "No data-migration-report.json found."
             # Showing relevant log file for debugging
             if [ "$exporter_db" == "source" ]; then
                 tail_log_file "yb-voyager-export-data.log"

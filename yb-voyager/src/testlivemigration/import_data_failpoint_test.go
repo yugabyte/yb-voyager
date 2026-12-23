@@ -19,6 +19,7 @@ package testlivemigration
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,9 @@ import (
 // TestImportDataBatchCommitFailure tests failpoint infrastructure by injecting a commit failure
 // during batch import, then verifying the import can resume successfully without the failpoint.
 func TestImportDataBatchCommitFailure(t *testing.T) {
+	if os.Getenv(targetDBTypeOverrideEnv) == testcontainers.YUGABYTEDB_AMP {
+		t.Skip("starts its own YugabyteDB target, so the AMP run would only repeat the YugabyteDB run")
+	}
 	ctx := context.Background()
 
 	// Create a temporary export directory (local var to avoid mutating global exportDir)
