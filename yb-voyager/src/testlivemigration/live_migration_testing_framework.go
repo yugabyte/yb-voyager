@@ -1877,6 +1877,19 @@ func (lm *LiveMigrationTest) StartImportDataToSourceReplica(async bool, extraArg
 
 //----------------common helpers
 
+// cdcStrategiesByTable returns the persisted per-table CDC partitioning strategy, keyed as stored.
+func cdcStrategiesByTable(t *testing.T, lm *LiveMigrationTest) map[string]string { //nolint:unused // only called from integration_live_migration and integration_live_migration_with_failpoint tests
+	t.Helper()
+	require.NoError(t, lm.InitMetaDB(), "failed to initialize meta db")
+	importDataStatus, err := lm.GetMetaDB().GetImportDataStatusRecord()
+	require.NoError(t, err, "failed to get import data status record")
+	strategies := map[string]string{}
+	for table, partitionKey := range importDataStatus.TableToCDCPartitionKey {
+		strategies[table] = partitionKey.Strategy
+	}
+	return strategies
+}
+
 // requireCustomCdcPartitionKeyPersisted checks that table was persisted with the custom CDC
 // partitioning strategy and exactly cols as its key columns. This is the precondition that makes
 // a custom-key test's conflict assertions meaningful, so it stops the test rather than only
