@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -909,6 +910,90 @@ func TestGetExportExcludeColumnList(t *testing.T) {
 		_, err := getExportExcludeColumnList()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `lookup table "test_schema"."missing" of the excluded columns: `)
+	})
+}
+
+func TestWaitForTargetExporterExcludedColumns(t *testing.T) {
+	const pollInterval = 10 * time.Millisecond
+	const timeout = 5 * pollInterval
+	recordTargetExcluded := func(mdb *metadb.MetaDB, excluded map[string][]string) {
+		require.NoError(t, mdb.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
+			r.ExcludedColumns = excluded
+		}))
+	}
+	newMetaDB := func(updateMSR func(*metadb.MigrationStatusRecord)) *metadb.MetaDB {
+		mdb := initMetaDB(t.TempDir())
+		require.NoError(t, mdb.UpdateMigrationStatusRecord(updateMSR))
+		// The record can exist before export data from target records its excluded columns.
+		require.NoError(t, mdb.UpdateExportDataTargetDBExporterStatusRecord(func(*metadb.ExportDataTargetDBExporterStatusRecord) {}))
+		return mdb
+	}
+	type result struct {
+		excluded map[string][]string
+		err      error
+	}
+	waitAsync := func(mdb *metadb.MetaDB) chan result {
+		done := make(chan result, 1)
+		go func() {
+			excluded, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, timeout)
+			done <- result{excluded, err}
+		}()
+		return done
+	}
+	receive := func(done chan result) result {
+		select {
+		case got := <-done:
+			return got
+		case <-time.After(5 * time.Second):
+			t.Fatal("waitForTargetExporterExcludedColumns did not return")
+			return result{}
+		}
+	}
+
+	t.Run("returns a recorded set without waiting", func(t *testing.T) {
+		mdb := newMetaDB(func(*metadb.MigrationStatusRecord) {})
+		recordTargetExcluded(mdb, map[string][]string{`"test_schema"."Shipments"`: {"Tracking", "eta"}})
+		got, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, timeout)
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{`"test_schema"."Shipments"`: {"Tracking", "eta"}}, got)
+	})
+
+	t.Run("an empty recorded set means nothing is excluded, not that it is unrecorded", func(t *testing.T) {
+		mdb := newMetaDB(func(*metadb.MigrationStatusRecord) {})
+		recordTargetExcluded(mdb, map[string][]string{})
+		got, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, timeout)
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{}, got)
+	})
+
+	t.Run("waits past the timeout until import data to target processes cutover", func(t *testing.T) {
+		mdb := newMetaDB(func(*metadb.MigrationStatusRecord) {})
+		done := waitAsync(mdb)
+		assert.Never(t, func() bool { return len(done) > 0 }, 4*timeout, pollInterval,
+			"export data from target cannot have started before cutover is processed, so there is no timeout yet")
+
+		recordTargetExcluded(mdb, map[string][]string{"test_schema.orders": {"note"}})
+		got := receive(done)
+		require.NoError(t, got.err)
+		assert.Equal(t, map[string][]string{"test_schema.orders": {"note"}}, got.excluded)
+	})
+
+	t.Run("times out once cutover is processed and the set is still not recorded", func(t *testing.T) {
+		mdb := newMetaDB(func(r *metadb.MigrationStatusRecord) { r.CutoverProcessedByTargetImporter = true })
+		got := receive(waitAsync(mdb))
+		require.Error(t, got.err)
+		assert.Equal(t, "timeout waiting for export data from target to record its excluded columns. "+
+			"Ensure 'export data from target' is running, then re-run this command.", got.err.Error())
+	})
+
+	t.Run("a streaming export data from target without a recorded set is an error", func(t *testing.T) {
+		mdb := newMetaDB(func(r *metadb.MigrationStatusRecord) {
+			r.CutoverProcessedByTargetImporter = true
+			r.ExportFromTargetFallBackStarted = true
+		})
+		_, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, time.Hour)
+		require.Error(t, err)
+		assert.Equal(t, "export data from target started streaming without recording its excluded columns", err.Error())
 	})
 }
 
@@ -2001,6 +2086,9 @@ func TestPrepareCdcPartitionKeyForImportDataToSource(t *testing.T) {
 	targetImporterStrategies := map[string]metadb.CDCPartitionKey{orders.ForKey(): {Strategy: PARTITION_BY_TABLE}}
 	require.NoError(t, metaDB.UpdateImportDataStatusRecord(func(r *metadb.ImportDataStatusRecord) {
 		r.TableToCDCPartitionKey = targetImporterStrategies
+	}))
+	require.NoError(t, metaDB.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
+		r.ExcludedColumns = map[string][]string{}
 	}))
 
 	require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
