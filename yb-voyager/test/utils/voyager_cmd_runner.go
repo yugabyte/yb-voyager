@@ -225,6 +225,10 @@ func (v *VoyagerCommandRunner) Prepare() error {
 			if !slices.Contains(v.CmdArgs, "--target-db-name") {
 				connectionArgs = append(connectionArgs, "--target-db-name", config.DBName)
 			}
+			// --target-db-type defaults to yugabytedb, and import data file does not accept the flag.
+			if config.DBType == testcontainers.YUGABYTEDB_AMP && !slices.Contains(v.CmdArgs, "--target-db-type") {
+				connectionArgs = append(connectionArgs, "--target-db-type", config.DBType)
+			}
 		}
 	}
 

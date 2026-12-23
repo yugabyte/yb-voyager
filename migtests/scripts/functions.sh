@@ -121,6 +121,20 @@ ysql_terminate_and_drop_database() {
 	return 1
 }
 
+target_is_yugabytedb_amp() {
+	[ "${TARGET_DB_TYPE}" = "yugabytedb-amp" ]
+}
+
+create_target_database() {
+	ysql_terminate_and_drop_database "${TARGET_DB_NAME}"
+	# yb-amp is a PostgreSQL-compatible compute and has no colocation.
+	if ! target_is_yugabytedb_amp && { [ "${SOURCE_DB_TYPE}" = "postgresql" ] || [ "${SOURCE_DB_TYPE}" = "oracle" ]; }; then
+		run_ysql yugabyte "CREATE DATABASE \"${TARGET_DB_NAME}\" with COLOCATION=TRUE"
+	else
+		run_ysql yugabyte "CREATE DATABASE \"${TARGET_DB_NAME}\""
+	fi
+}
+
 ysql_import_file() {
 	db_name=$1
 	file=$2
@@ -478,6 +492,9 @@ import_schema() {
     if [ "${SOURCE_DB_TYPE}" != "postgresql" ]; then
         args="${args} --target-db-schema ${TARGET_DB_SCHEMA}"
     fi
+    if [ "${TARGET_DB_TYPE}" != "" ]; then
+        args="${args} --target-db-type ${TARGET_DB_TYPE}"
+    fi
 
     yb-voyager import schema ${args} "$@"
 }
@@ -500,6 +517,9 @@ finalize_schema_post_data_import() {
     "
     if [ "${SOURCE_DB_TYPE}" != "postgresql" ]; then
         args="${args} --target-db-schema ${TARGET_DB_SCHEMA}"
+    fi
+    if [ "${TARGET_DB_TYPE}" != "" ]; then
+        args="${args} --target-db-type ${TARGET_DB_TYPE}"
     fi
 
     yb-voyager finalize-schema-post-data-import ${args} "$@"
@@ -528,6 +548,9 @@ import_data() {
 
     if [ "${SOURCE_DB_TYPE}" != "postgresql" ]; then
         args="${args} --target-db-schema ${TARGET_DB_SCHEMA}"
+    fi
+    if [ "${TARGET_DB_TYPE}" != "" ]; then
+        args="${args} --target-db-type ${TARGET_DB_TYPE}"
     fi
     if [ "${IMPORT_TABLE_LIST}" != "" ]; then
         args="${args} --table-list ${IMPORT_TABLE_LIST}"
@@ -831,6 +854,7 @@ wait_for_exporter_event() {
 
         if [ $elapsed -ge $timeout_seconds ]; then
             echo "Timeout reached (${timeout_seconds}s). Sufficient ${exporter_db} events not detected."
+            cat "${EXPORT_DIR}/reports/data-migration-report.json" || echo "No data-migration-report.json found."
             # Showing relevant log file for debugging
             if [ "$exporter_db" == "source" ]; then
                 tail_log_file "yb-voyager-export-data.log"

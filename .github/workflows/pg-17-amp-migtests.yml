@@ -1,0 +1,257 @@
+name: "PG 17 to YugabyteDB AMP: Migration Tests (Config File Workflow)"
+
+on:
+  push:
+    branches: ['main', '*.*-dev', '*.*.*-dev']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  prepare-versions:
+    uses: ./.github/workflows/prepare-versions.yml
+
+  run-pg-17-amp-migration-tests:
+    needs: [prepare-versions]
+    strategy:
+      fail-fast: false
+      matrix:
+        test_group:
+          - offline
+          - live-migration
+
+    env:
+      YB_VOYAGER_SEND_DIAGNOSTICS: 0
+      TARGET_DB_TYPE: yugabytedb-amp
+    runs-on: ubuntu-22.04
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+        ports:
+          - 5432:5432
+
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: ${{ needs.prepare-versions.outputs.java_version }}
+          check-latest: true
+
+      - name: Compute Maven cache key
+        id: maven-cache-key
+        run: echo "key=${{ runner.os }}-maven-${{ hashFiles('**/pom.xml') }}" >> "$GITHUB_OUTPUT"
+
+      # Restore only: pg-17-migtests.yml and integration-tests.yml own saving this cache (see the budget note there).
+      - name: Restore local Maven repository
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository
+          key: ${{ steps.maven-cache-key.outputs.key }}
+          restore-keys: |
+            ${{ runner.os }}-maven-
+
+      - name: Restore Debezium build Maven
+        uses: ./.github/actions/cache-debezium-maven
+
+      - name: "Enable postgres with wal_level as logical and install postgis"
+        run: |
+          docker exec ${{ job.services.postgres.id }} sh -c "echo 'wal_level=logical' >> /var/lib/postgresql/data/postgresql.conf"
+          docker exec ${{ job.services.postgres.id }} sh -c "apt-get update && apt-get install -y postgresql-17-postgis-3 postgresql-contrib-17"
+          docker exec ${{ job.services.postgres.id }} sh -c "echo \"shared_preload_libraries = 'pg_stat_statements'\" >> /var/lib/postgresql/data/postgresql.conf"
+          docker restart ${{ job.services.postgres.id }}
+
+          echo "Waiting for PostgreSQL to be ready after restart..."
+          timeout 30s bash -c 'until docker exec ${{ job.services.postgres.id }} pg_isready > /dev/null 2>&1; do
+            echo "PostgreSQL not ready yet, waiting 1 second..."
+            sleep 1
+          done'
+          echo "PostgreSQL is ready!"
+
+      - name: Install python3 and psycopg2
+        run: |
+          sudo apt install -y python3
+          sudo apt install -y libpq-dev
+          sudo apt install python3-psycopg2
+
+      - name: Run installer script to setup voyager
+        run: |
+          cd installer_scripts
+          yes | ./install-yb-voyager --install-from-local-source --only-pg-support
+          sudo rm /usr/bin/pg_dump
+          sudo ln -s /usr/lib/postgresql/18/bin/pg_dump /usr/bin/pg_dump
+          sudo rm /usr/bin/pg_restore
+          sudo ln -s /usr/lib/postgresql/18/bin/pg_restore /usr/bin/pg_restore
+          pg_dump --version
+          pg_restore --version
+          psql --version
+        env:
+          ON_INSTALLER_ERROR_OUTPUT_LOG: Y
+
+      - name: Test PostgreSQL Connection
+        run: |
+          psql "postgresql://postgres:postgres@127.0.0.1:5432/postgres" -c "SELECT version();"
+
+      - name: Create PostgreSQL user
+        run: |
+          ./migtests/scripts/postgresql/create_pg_user
+
+      # A fake AMP endpoint: PostgreSQL 19 with a preloaded module that registers a yb_amp.* setting, which is
+      # what voyager checks to recognise AMP (see yb-voyager/test/containers/fake_yb_amp). It listens where the
+      # migtests expect the target (127.0.0.1:5433, admin user and database "yugabyte"), and has wal_level=logical
+      # because fall-back streams out of AMP with the PostgreSQL connector.
+      - name: Start fake YugabyteDB AMP target
+        run: |
+          docker build -t voyager-fake-yb-amp:19 yb-voyager/test/containers/fake_yb_amp
+          docker run -d --name fake-yb-amp -p 5433:5432 \
+            -e POSTGRES_USER=yugabyte -e POSTGRES_DB=yugabyte -e POSTGRES_HOST_AUTH_METHOD=trust \
+            voyager-fake-yb-amp:19 \
+            postgres -c shared_preload_libraries=yb_amp_test_marker -c wal_level=logical
+
+          echo "Waiting for the fake AMP target to be ready..."
+          timeout 60s bash -c 'until psql "postgresql://yugabyte:@127.0.0.1:5433/yugabyte" -c "SELECT 1" > /dev/null 2>&1; do
+            echo "Fake AMP target not ready yet, waiting 2 seconds..."
+            sleep 2
+          done'
+          psql "postgresql://yugabyte:@127.0.0.1:5433/yugabyte" -c "SELECT version();" \
+            -c "SELECT name, setting FROM pg_settings WHERE name LIKE 'yb_amp.%';"
+
+      - name: Create target user
+        run: |
+          ./migtests/scripts/yugabytedb/create_yb_user
+
+      # Not run here, because their checks expect YugabyteDB results (until AMP-specific expectations are added):
+      # the sample-schema tests (expected_failed.sql of DDL YugabyteDB rejects), and misc-objects-2 and
+      # hasura-ecommerce (YugabyteDB version gates). Fall-forward and the gRPC connector are refused for AMP.
+      # case-sensitivity-single-table only exports data and never imports it, so it does not exercise the target.
+
+      - name: "TEST: pg-table-list-flags-test (table-list and exclude-table-list)"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/table-list-flags-tests --run-via-config-file
+
+      - name: "TEST: pg-table-list-file-path-test (table-list-file-path and exclude-table-list-file-path)"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/table-list-flags-tests env-file-path-flags.sh --run-via-config-file
+
+      - name: "TEST: pg-dvdrental"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/dvdrental --run-via-config-file
+
+      - name: "TEST: pg-datatypes"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/datatypes --run-via-config-file
+
+      - name: "TEST: pg-constraints"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/constraints --run-via-config-file
+
+      - name: "TEST: pg-sequences"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/sequences --run-via-config-file
+
+      - name: "TEST: pg-sequences with table list"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/sequences env-with-table-list.sh --run-via-config-file
+
+      - name: "TEST: pg-indexes"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/indexes --run-via-config-file
+
+      - name: "TEST: pg-partitions"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/partitions --run-via-config-file
+
+      - name: "TEST: pg-partitions with (table-list)"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: EXPORT_TABLE_LIST='customers,sales,emp,p2.boston,p2.london,p2.sydney,range_columns_partition_test,sales_region,test_partitions_sequences' migtests/scripts/run-test.sh pg/partitions --run-via-config-file
+
+      - name: "TEST: pg-partitions-with-indexes"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/partitions-with-indexes --run-via-config-file
+
+      - name: "TEST: pg-views-and-rules"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/views-and-rules --run-via-config-file
+
+      - name: "TEST: pg-misc-objects-1 (Types, case-sensitive-table-name, Domain)"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/misc-objects-1 --run-via-config-file
+
+      - name: "TEST: pg-dependent-ddls"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/dependent-ddls --run-via-config-file
+
+      - name: "TEST: pg-multiple-schemas"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/multiple-schemas --run-via-config-file
+
+      - name: "TEST: pg-codependent-schemas"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/codependent-schemas --run-via-config-file
+
+      - name: "TEST: pg-case-sensitive-objects"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/case-sensitive-objects --run-via-config-file
+
+      - name: "TEST: pg-sample-schema-emp"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/sample-employee --run-via-config-file
+
+      - name: "TEST: pg-case-sensitivity-reserved-words-offline"
+        if: ${{ !cancelled() && matrix.test_group == 'offline' }}
+        run: migtests/scripts/run-test.sh pg/case-sensitivity-reserved-words --run-via-config-file
+
+      - name: "TEST: pg-case-sensitivity-reserved-words-live"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-run-test.sh pg/case-sensitivity-reserved-words --run-via-config-file
+
+      - name: "TEST: pg-basic-public-live-migration-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-run-test.sh pg/basic-public-live-test --run-via-config-file
+
+      - name: "TEST: pg-basic-non-public-live-migration-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-run-test.sh pg/basic-non-public-live-test --run-via-config-file
+
+      - name: "TEST: pg-datatypes-live-migration-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-run-test.sh pg/datatypes --run-via-config-file
+
+      - name: "TEST: pg-live-migration-partitions"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-run-test.sh pg/partitions --run-via-config-file
+
+      - name: "TEST: pg-live-migration-multiple-schemas"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: EXPORT_TABLE_LIST="ext_test,tt,audit,recipients,session_log,schema2.ext_test,schema2.tt,schema2.audit,schema2.recipients,schema2.session_log" migtests/scripts/live-migration-run-test.sh pg/multiple-schemas --run-via-config-file
+
+      - name: "TEST: pg-datatypes-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/datatypes --run-via-config-file
+
+      - name: "TEST: pg-basic-public-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/basic-public-live-test --run-via-config-file
+
+      - name: "TEST: pg-basic-non-public-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/basic-non-public-live-test --run-via-config-file
+
+      - name: "TEST: pg-multiple-schemas-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: EXPORT_TABLE_LIST="ext_test,tt,audit,recipients,session_log,schema2.ext_test,schema2.tt,schema2.audit,schema2.recipients,schema2.session_log" migtests/scripts/live-migration-fallb-run-test.sh pg/multiple-schemas --run-via-config-file
+
+      - name: "TEST: pg-unique-key-conflicts-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/unique-key-conflicts-test --run-via-config-file
+
+      - name: "TEST: pg-partitions-fall-back-test"
+        if: ${{ !cancelled() && matrix.test_group == 'live-migration' }}
+        run: migtests/scripts/live-migration-fallb-run-test.sh pg/partitions --run-via-config-file

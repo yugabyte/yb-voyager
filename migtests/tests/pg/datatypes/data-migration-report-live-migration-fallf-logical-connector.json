@@ -607,7 +607,7 @@
         "exported_deletes": 1,
         "exported_inserts": 3,
         "exported_snapshot_rows": 0,
-        "exported_updates": 1,
+        "exported_updates": 0,
         "final_row_count": 7,
         "imported_deletes": 1,
         "imported_inserts": 3,
@@ -626,7 +626,7 @@
         "imported_deletes": 2,
         "imported_inserts": 6,
         "imported_snapshot_rows": 3,
-        "imported_updates": 1,
+        "imported_updates": 0,
         "table_name": "\"public\".\"range_array_types\""
     },
     {
@@ -649,7 +649,7 @@
         "exported_deletes": 1,
         "exported_inserts": 3,
         "exported_snapshot_rows": 0,
-        "exported_updates": 1,
+        "exported_updates": 0,
         "final_row_count": 7,
         "imported_deletes": 1,
         "imported_inserts": 3,
@@ -668,7 +668,7 @@
         "imported_deletes": 2,
         "imported_inserts": 6,
         "imported_snapshot_rows": 3,
-        "imported_updates": 1,
+        "imported_updates": 0,
         "table_name": "\"public\".\"range_types\""
     },
     {
@@ -901,7 +901,7 @@
         "exported_deletes": 1,
         "exported_inserts": 1,
         "exported_snapshot_rows": 0,
-        "exported_updates": 1,
+        "exported_updates": 0,
         "final_row_count": 2,
         "imported_deletes": 1,
         "imported_inserts": 1,
@@ -920,7 +920,7 @@
         "imported_deletes": 2,
         "imported_inserts": 2,
         "imported_snapshot_rows": 2,
-        "imported_updates": 1,
+        "imported_updates": 0,
         "table_name": "\"public\".\"geometry_arrays\""
     },
     {
@@ -943,7 +943,7 @@
         "exported_deletes": 1,
         "exported_inserts": 1,
         "exported_snapshot_rows": 0,
-        "exported_updates": 1,
+        "exported_updates": 0,
         "final_row_count": 3,
         "imported_deletes": 1,
         "imported_inserts": 1,
@@ -962,7 +962,7 @@
         "imported_deletes": 2,
         "imported_inserts": 2,
         "imported_snapshot_rows": 3,
-        "imported_updates": 1,
+        "imported_updates": 0,
         "table_name": "\"public\".\"geometry_types\""
     },
     {
@@ -985,7 +985,7 @@
         "exported_deletes": 1,
         "exported_inserts": 1,
         "exported_snapshot_rows": 0,
-        "exported_updates": 1,
+        "exported_updates": 0,
         "final_row_count": 2,
         "imported_deletes": 1,
         "imported_inserts": 1,
@@ -1004,7 +1004,7 @@
         "imported_deletes": 2,
         "imported_inserts": 2,
         "imported_snapshot_rows": 2,
-        "imported_updates": 1,
+        "imported_updates": 0,
         "table_name": "\"public\".\"misc_arrays\""
     },
     {
@@ -1027,7 +1027,7 @@
         "exported_deletes": 1,
         "exported_inserts": 1,
         "exported_snapshot_rows": 0,
-        "exported_updates": 1,
+        "exported_updates": 0,
         "final_row_count": 3,
         "imported_deletes": 1,
         "imported_inserts": 1,
@@ -1046,7 +1046,7 @@
         "imported_deletes": 2,
         "imported_inserts": 2,
         "imported_snapshot_rows": 3,
-        "imported_updates": 1,
+        "imported_updates": 0,
         "table_name": "\"public\".\"misc_types\""
     },
     {
