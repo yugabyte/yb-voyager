@@ -21,6 +21,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"time"
 
 	goerrors "github.com/go-errors/errors"
 	"github.com/samber/lo"
@@ -497,7 +498,7 @@ func getExportExcludeColumnList() (*utils.StructMap[sqlname.NameTuple, []string]
 	case TARGET_DB_IMPORTER_ROLE:
 		exportExcluded, err = getSourceExporterExcludedColumns(metaDB)
 	case SOURCE_DB_IMPORTER_ROLE:
-		exportExcluded, err = getTargetExporterExcludedColumns(metaDB)
+		exportExcluded, err = waitForTargetExporterExcludedColumns(metaDB, targetExporterExcludedColumnsPollInterval, targetExporterExcludedColumnsTimeout)
 	default:
 		return excludeColumnList, nil
 	}
@@ -512,6 +513,54 @@ func getExportExcludeColumnList() (*utils.StructMap[sqlname.NameTuple, []string]
 		excludeColumnList.Put(tuple, columns)
 	}
 	return excludeColumnList, nil
+}
+
+const (
+	targetExporterExcludedColumnsPollInterval = 2 * time.Second
+	targetExporterExcludedColumnsTimeout      = 5 * time.Minute
+)
+
+// waitForTargetExporterExcludedColumns waits for export data from target to record its excluded columns.
+// Unlike import data to target, which waits for ExportDataDone, import data to source starts first, and that
+// exporter starts only once import data to target has processed cutover, so the timeout counts from then.
+// Nil means not recorded yet: an exporter that excludes nothing records an empty map.
+func waitForTargetExporterExcludedColumns(mdb *metadb.MetaDB, pollInterval time.Duration, timeout time.Duration) (map[string][]string, error) {
+	waitingMessagePrinted := false
+	var waitedSinceCutoverProcessed time.Duration
+	for {
+		excluded, err := getTargetExporterExcludedColumns(mdb)
+		if err != nil {
+			return nil, err
+		}
+		if excluded != nil {
+			if waitingMessagePrinted {
+				log.Infof("export data from target recorded its excluded columns: %v", excluded)
+			}
+			return excluded, nil
+		}
+		msr, err := mdb.GetMigrationStatusRecord()
+		if err != nil {
+			return nil, fmt.Errorf("get migration status record: %w", err)
+		}
+		if msr == nil {
+			return nil, goerrors.Errorf("migration status record not found")
+		}
+		if msr.ExportFromTargetFallBackStarted {
+			return nil, goerrors.Errorf("export data from target started streaming without recording its excluded columns")
+		}
+		if msr.CutoverProcessedByTargetImporter {
+			if waitedSinceCutoverProcessed > timeout {
+				return nil, goerrors.Errorf("timeout waiting for export data from target to record its excluded columns. " +
+					"Ensure 'export data from target' is running, then re-run this command.")
+			}
+			waitedSinceCutoverProcessed += pollInterval
+		}
+		if !waitingMessagePrinted {
+			utils.PrintAndLogf("Waiting for export data from target to start...")
+			waitingMessagePrinted = true
+		}
+		time.Sleep(pollInterval)
+	}
 }
 
 func getExpressionUniqueIndexTablesIfRequired(tableNames []sqlname.NameTuple, overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], cdcPartitionKey string, isFirstRun bool, importDataStatus *metadb.ImportDataStatusRecord) (*utils.StructMap[sqlname.NameTuple, bool], error) {
