@@ -2473,7 +2473,7 @@ SELECT
   JOIN pg_namespace n ON t.relnamespace = n.oid
   WHERE i.relkind = 'i'
     AND ((idx.indisunique AND idx.indexprs IS NOT NULL)  -- expression unique index
-      -- exclusion constraints (yb-amp only; YugabyteDB rejects them) have indisunique = false,
+      -- exclusion constraints (PostgreSQL and yb-amp only; YugabyteDB rejects them) have indisunique = false,
       -- so conflict detection cannot see them and an INSERT may overtake the DELETE that frees its range
       OR idx.indisexclusion)
 	AND (n.nspname || '.' || t.relname) IN (%s);`, tableNamesStr)

@@ -141,7 +141,7 @@ func BenchmarkCDCIngest(b *testing.B) {
 			}
 			c.Lock()
 			defer c.Unlock()
-			return len(c.m) + cacheDepth(c.ukLookup)
+			return cacheDepth(c.ukLookup)
 		},
 	})
 }
