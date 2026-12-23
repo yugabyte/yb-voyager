@@ -327,7 +327,7 @@ func validateCdcPartitionKeyFlags(cmd *cobra.Command) error {
 		return goerrors.Errorf("Resuming from an earlier version of yb-voyager is not supported as cdc partition key was not set. Use --start-clean to start a fresh import with the new yb-voyager version.")
 	}
 	if cdcPartitionKey != importDataStatus.CdcPartitioningStrategyConfig {
-		return goerrors.Errorf("changing cdc-partition-key is not allowed after the import data has started. Current: %s, new: %s\n Use --start-clean to start a fresh import with the new partition key.", importDataStatus.CdcPartitioningStrategyConfig, cdcPartitionKey)
+		return goerrors.Errorf("changing cdc-partition-key is not allowed after the import data has started. Current: %s, new: %s\n %s", importDataStatus.CdcPartitioningStrategyConfig, cdcPartitionKey, cdcPartitionKeyChangeHint())
 	}
 	// cdc-partition-key-overrides is intentionally NOT compared here as a raw string: two
 	// different strings (ordering, quoting/casing, whitespace) can resolve to the same

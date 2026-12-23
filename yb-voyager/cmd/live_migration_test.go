@@ -124,6 +124,8 @@ func TestProcessEventsRemovesEventFromConflicDetectionCache(t *testing.T) {
 func TestProcessEventsRemovesIgnoredEventFromConflicDetectionCache(t *testing.T) {
 	// to simulate the case where source db importer ignores
 	// all events that are not from the target db exporter.
+	savedImporterRole := importerRole
+	t.Cleanup(func() { importerRole = savedImporterRole })
 	importerRole = SOURCE_DB_IMPORTER_ROLE
 	evChan := make(chan *tgtdb.Event, EVENT_CHANNEL_SIZE)
 	lastAppliedVsn := int64(100) // so that event with vsn 1 is ignored.
@@ -1058,7 +1060,7 @@ func TestPrepareCdcPartitionKeyResumeChecksPersistedStrategyAgainstExcludedColum
 			"  test_schema.audit uses custom key column(s) [region, Email] that are excluded via --exclude-column-list; use pk, table, or a custom key without them\n"+
 			"  test_schema.orders uses pk, but its unique index(es) orders_email_key [email] contain column(s) excluded via --exclude-column-list; use table\n"+
 			"The cdc-partition-key cannot change after import data has started. "+
-			"Re-run import data with --start-clean.", err.Error())
+			"Use --start-clean to start a fresh import with the new configuration.", err.Error())
 	})
 }
 
@@ -1135,6 +1137,9 @@ func TestResolveCdcPartitionKeyOverrides(t *testing.T) {
 // per-table strategy must be rejected.
 func TestValidateCdcPartitioningStrategyUnchanged(t *testing.T) {
 	setupCdcOverridesNameRegistry(t)
+	savedImporterRole := importerRole
+	t.Cleanup(func() { importerRole = savedImporterRole })
+	importerRole = TARGET_DB_IMPORTER_ROLE
 
 	// The resume path recomputes the strategy (including generated-stored columns) from the
 	// source-captured metaDB record on every run. Provide an empty (captured) record so it
@@ -1859,6 +1864,21 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		assert.EqualError(t, err, strategyChangedErr(`test_schema.orders (persisted: "pk", new: "custom")`))
 	})
 
+	t.Run("a change rejected for import data to source does not point at --start-clean", func(t *testing.T) {
+		savedImporterRole := importerRole
+		t.Cleanup(func() { importerRole = savedImporterRole })
+		importerRole = SOURCE_DB_IMPORTER_ROLE
+		resolved := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
+		for _, table := range tableNames {
+			resolved.Put(table, cdcPartitionKeyOverride{Strategy: PARTITION_BY_PK})
+		}
+		err := diffCdcPartitioningStrategy(resolved, customStored("customer_id").TableToCDCPartitionKey)
+		assert.EqualError(t, err, "change in cdc-partition-key-overrides in between runs detected: "+
+			"changing cdc-partition-key / cdc-partition-key-overrides is not allowed after the import data has started; "+
+			`effective strategy changed for: test_schema.orders (persisted: "custom", new: "pk").`+
+			"\nRe-run import data to source with the cdc-partition-key, cdc-partition-key-overrides and table list it started with.")
+	})
+
 	t.Run("table to custom is rejected", func(t *testing.T) {
 		cdcPartitionKey = PARTITION_BY_PK
 		cdcPartitionKeyOverrides = "test_schema.orders:(customer_id)"
@@ -1908,7 +1928,7 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		// The semantic guard short-circuits when the overrides string is unchanged, so the global
 		// pk->table change (override still present) is caught by the flag-level raw compare.
 		err := runFlagGuard(t, PARTITION_BY_PK, PARTITION_BY_TABLE, "test_schema.orders:table")
-		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: pk, new: table\n Use --start-clean to start a fresh import with the new partition key.")
+		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: pk, new: table\n Use --start-clean to start a fresh import with the new configuration.")
 	})
 
 	t.Run("global auto to pk is rejected even when effectively equivalent", func(t *testing.T) {
@@ -1916,7 +1936,7 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		// though, with no expression-UK tables, auto resolves to pk everywhere. (Overrides, by
 		// contrast, are compared semantically.) If this ever becomes accepted, update this test.
 		err := runFlagGuard(t, "auto", PARTITION_BY_PK, "")
-		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: auto, new: pk\n Use --start-clean to start a fresh import with the new partition key.")
+		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: auto, new: pk\n Use --start-clean to start a fresh import with the new configuration.")
 	})
 
 	// --- accepted (no-op) changes ---
@@ -1956,8 +1976,8 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		cdcPartitionKeyOverrides = "test_schema.orders:(customer_id) " // whitespace-differ to force recompute
 		err := validateCdcPartitioningStrategyUnchanged(tableNames, storedTwoTables, emptyUK)
 		assert.EqualError(t, err, "change in cdc-partition-key-overrides in between runs detected: "+
-			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" is in the current import table list but was not part of the original import; "+
-			"use --start-clean to start a fresh import with the new configuration\n")
+			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" is in the current import table list but was not part of the original import. "+
+			"Use --start-clean to start a fresh import with the new configuration.\n")
 	})
 
 	t.Run("import table list shrunk on resume is rejected", func(t *testing.T) {
@@ -1966,8 +1986,8 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		cdcPartitionKeyOverrides = "test_schema.orders:(customer_id) " // whitespace-differ to force recompute
 		err := validateCdcPartitioningStrategyUnchanged([]sqlname.NameTuple{orders, events}, customStored("customer_id"), emptyUK)
 		assert.EqualError(t, err, "change in cdc-partition-key-overrides in between runs detected: "+
-			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" was part of the original import but is missing from the current import table list; "+
-			"use --start-clean to start a fresh import with the new configuration\n")
+			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" was part of the original import but is missing from the current import table list. "+
+			"Use --start-clean to start a fresh import with the new configuration.\n")
 	})
 
 	// --- custom key equal to the primary key columns is accepted ---
