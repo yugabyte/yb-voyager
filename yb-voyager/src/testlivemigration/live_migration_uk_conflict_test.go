@@ -3756,7 +3756,7 @@ func TestLiveMigrationCdcPartitionKeyRejectsCustomOnExpressionUniqueIndex(t *tes
 	})
 	require.Error(t, err, "import with custom partition-key on expression-UK table should fail")
 	output := lm.GetImportCommandStderr() + lm.GetImportCommandStdout()
-	require.Contains(t, output, "cdc-partition-key custom is not allowed for table test_schema.users because it has an expression-based unique index; use table (via --cdc-partition-key or --cdc-partition-key-overrides)",
+	require.Contains(t, output, "cdc-partition-key custom is not allowed for table test_schema.users because it has an expression-based unique index or an exclusion constraint; use table (via --cdc-partition-key or --cdc-partition-key-overrides)",
 		"expected expression-UK rejection, got: %s", output)
 
 	err = lm.StartImportData(true, nil)
@@ -5857,24 +5857,22 @@ func TestLiveMigrationCustomKeyResumeGuardChangeCases(t *testing.T) {
 // TestLiveMigrationExclusionConstraintUsesTablePartitioningOnAmp pins that a table with an exclusion
 // constraint streams to a yb-amp target under PARTITION_BY_TABLE. The constraint's index has
 // indisunique = false, so conflict detection cannot key on it. The delta deletes each booking and
-// re-inserts its time range under a new id, then moves one booking and reuses its freed range. Under
-// pk those pairs hash to different partitions, and an insert applied before its delete fails with
-// 23P01. Only yb-amp supports EXCLUDE, so the test runs only when the target is overridden to it.
+// re-inserts its slot under a new id, then moves one booking and reuses its freed slot. Under pk
+// those pairs hash to different partitions, and an insert applied before its delete fails with
+// 23P01. A btree exclusion on an int keeps the column streamable; live export rejects range types.
+// Only yb-amp supports EXCLUDE, so the test runs only when the target is overridden to it.
 func TestLiveMigrationExclusionConstraintUsesTablePartitioningOnAmp(t *testing.T) {
 	t.Parallel()
 	const bookingCount = 20
-	hourRange := func(hour int) string {
-		return fmt.Sprintf(`tsrange('2026-01-01'::timestamp + interval '%d hour', '2026-01-01'::timestamp + interval '%d hour')`, hour, hour+1)
-	}
 	var sourceDelta []string
 	for i := 1; i <= bookingCount; i++ {
 		sourceDelta = append(sourceDelta,
 			fmt.Sprintf(`DELETE FROM test_schema.room_bookings WHERE id = %d;`, i),
-			fmt.Sprintf(`INSERT INTO test_schema.room_bookings VALUES (%d, %s);`, 100+i, hourRange(i)))
+			fmt.Sprintf(`INSERT INTO test_schema.room_bookings VALUES (%d, %d);`, 100+i, i))
 	}
 	sourceDelta = append(sourceDelta,
-		fmt.Sprintf(`UPDATE test_schema.room_bookings SET during = %s WHERE id = 101;`, hourRange(bookingCount+1)),
-		fmt.Sprintf(`INSERT INTO test_schema.room_bookings VALUES (200, %s);`, hourRange(1)),
+		fmt.Sprintf(`UPDATE test_schema.room_bookings SET slot = %d WHERE id = 101;`, bookingCount+1),
+		`INSERT INTO test_schema.room_bookings VALUES (200, 1);`,
 		`INSERT INTO test_schema.plain_bookings VALUES (11, 'note 11');`,
 		`DELETE FROM test_schema.plain_bookings WHERE id = 1;`,
 	)
@@ -5894,8 +5892,8 @@ func TestLiveMigrationExclusionConstraintUsesTablePartitioningOnAmp(t *testing.T
 			`CREATE SCHEMA IF NOT EXISTS test_schema;
 			CREATE TABLE test_schema.room_bookings (
 				id int PRIMARY KEY,
-				during tsrange,
-				EXCLUDE USING gist (during WITH &&)
+				slot int,
+				EXCLUDE USING btree (slot WITH =)
 			);
 			CREATE TABLE test_schema.plain_bookings (
 				id int PRIMARY KEY,
@@ -5907,9 +5905,7 @@ func TestLiveMigrationExclusionConstraintUsesTablePartitioningOnAmp(t *testing.T
 			`ALTER TABLE test_schema.plain_bookings REPLICA IDENTITY FULL;`,
 		},
 		InitialDataSQL: []string{
-			fmt.Sprintf(`INSERT INTO test_schema.room_bookings
-			 SELECT i, tsrange('2026-01-01'::timestamp + i * interval '1 hour', '2026-01-01'::timestamp + (i + 1) * interval '1 hour')
-			 FROM generate_series(1, %d) i;`, bookingCount),
+			fmt.Sprintf(`INSERT INTO test_schema.room_bookings SELECT i, i FROM generate_series(1, %d) i;`, bookingCount),
 			`INSERT INTO test_schema.plain_bookings SELECT i, 'note ' || i FROM generate_series(1, 10) i;`,
 		},
 		SourceDeltaSQL: sourceDelta,
