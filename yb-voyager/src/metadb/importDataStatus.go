@@ -78,7 +78,6 @@ func (m *MetaDB) UpdateImportDataToSourceStatusRecord(updateFn func(*ImportDataS
 	return UpdateJsonObjectInMetaDB(m, IMPORT_DATA_TO_SOURCE_STATUS_KEY, updateFn)
 }
 
-// GetImportDataToSourceStatusRecord returns nil when import data to source has not recorded any state.
 func (m *MetaDB) GetImportDataToSourceStatusRecord() (*ImportDataStatusRecord, error) {
 	return m.getImportDataStatusRecord(IMPORT_DATA_TO_SOURCE_STATUS_KEY)
 }
@@ -99,6 +98,10 @@ func (m *MetaDB) InitImportDataStatusRecord() error {
 	return m.UpdateImportDataStatusRecord(func(record *ImportDataStatusRecord) {
 		// nothing to initialize
 	})
+}
+
+func (m *MetaDB) InitImportDataToSourceStatusRecord() error {
+	return m.UpdateImportDataToSourceStatusRecord(func(record *ImportDataStatusRecord) {})
 }
 
 func (m *MetaDB) GetImportDataErrorPolicySnapshotUsed() (string, error) {

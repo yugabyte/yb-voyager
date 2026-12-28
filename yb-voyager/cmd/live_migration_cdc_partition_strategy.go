@@ -21,7 +21,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"time"
 
 	goerrors "github.com/go-errors/errors"
 	"github.com/samber/lo"
@@ -53,14 +52,6 @@ func prepareCdcPartitionKey(tableNames []sqlname.NameTuple, tableToUniqueIndexes
 	if !supported {
 		return nil
 	}
-	if importerRole == SOURCE_DB_IMPORTER_ROLE {
-		// Unlike the import data to target record, this one is not created with the migration project.
-		err = metaDB.UpdateImportDataToSourceStatusRecord(func(*metadb.ImportDataStatusRecord) {})
-		if err != nil {
-			return fmt.Errorf("error initializing import data to source status record: %w", err)
-		}
-	}
-
 	importDataStatus, err := getImportDataStatusRecordForImporterRole()
 	if err != nil {
 		return fmt.Errorf("error getting import data status record for cdc-partition-key: %w", err)
@@ -163,7 +154,7 @@ func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.
 		return nil, goerrors.Errorf("cdc partitioning strategy per table not found in metadb")
 	}
 
-	log.Infof("cdc partition key found in metadb: %v, value: %v", metadb.IMPORT_DATA_STATUS_KEY, importDataStatus.TableToCDCPartitionKey)
+	log.Infof("cdc partition key found in metadb: %v, value: %v", importDataStatusKeyForImporterRole(), importDataStatus.TableToCDCPartitionKey)
 	for tableName, partitionKey := range importDataStatus.TableToCDCPartitionKey {
 		tuple, err := namereg.NameReg.LookupTableName(tableName)
 		if err != nil {
@@ -201,9 +192,8 @@ func cdcPartitionStrategiesSupported(importerRole string, sourceDBType string, m
 	}
 }
 
-// cdcPartitionStrategiesSupportedForCurrentImport applies cdcPartitionStrategiesSupported to this
-// import. An import data to source started by an older voyager streamed with PARTITION_BY_TABLE and
-// recorded no cdc-partition-key, and the strategy cannot change once events are applied, so it keeps table.
+// cdcPartitionStrategiesSupportedForCurrentImport reads the migration's target db type from the MSR for
+// import data to source, where tconf holds the source database's config.
 func cdcPartitionStrategiesSupportedForCurrentImport() (bool, error) {
 	if importerRole != SOURCE_DB_IMPORTER_ROLE {
 		return cdcPartitionStrategiesSupported(importerRole, sourceDBType, tconf.TargetDBType), nil
@@ -215,17 +205,7 @@ func cdcPartitionStrategiesSupportedForCurrentImport() (bool, error) {
 	if msr == nil || msr.TargetDBConf == nil {
 		return false, goerrors.Errorf("target database config not found in the migration status record")
 	}
-	if !cdcPartitionStrategiesSupported(importerRole, sourceDBType, msr.TargetDBConf.TargetDBType) {
-		return false, nil
-	}
-	if !msr.ImportDataToSourceStarted {
-		return true, nil
-	}
-	importDataStatus, err := metaDB.GetImportDataToSourceStatusRecord()
-	if err != nil {
-		return false, err
-	}
-	return importDataStatus != nil && importDataStatus.CdcPartitioningStrategyConfig != "", nil
+	return cdcPartitionStrategiesSupported(importerRole, sourceDBType, msr.TargetDBConf.TargetDBType), nil
 }
 
 // cdcPartitionKeyChangeHint is the way out of a rejected cdc-partition-key change. Import data to source
@@ -242,6 +222,10 @@ func getImportDataStatusRecordForImporterRole() (*metadb.ImportDataStatusRecord,
 		return metaDB.GetImportDataToSourceStatusRecord()
 	}
 	return metaDB.GetImportDataStatusRecord()
+}
+
+func importDataStatusKeyForImporterRole() string {
+	return lo.Ternary(importerRole == SOURCE_DB_IMPORTER_ROLE, metadb.IMPORT_DATA_TO_SOURCE_STATUS_KEY, metadb.IMPORT_DATA_STATUS_KEY)
 }
 
 func updateImportDataStatusRecordForImporterRole(updateFn func(*metadb.ImportDataStatusRecord)) error {
@@ -452,7 +436,7 @@ func computeAndPersistCdcPartitioningStrategyPerTable(tableNames []sqlname.NameT
 	if err != nil {
 		return nil, fmt.Errorf("error updating cdc partition key in metadb: %w", err)
 	}
-	log.Infof("updated cdc partition key in metadb: %v with values: %v", metadb.IMPORT_DATA_STATUS_KEY, metadbMap)
+	log.Infof("updated cdc partition key in metadb: %v with values: %v", importDataStatusKeyForImporterRole(), metadbMap)
 	return tableToPartitionKeyOverrideMap, nil
 }
 
@@ -506,7 +490,10 @@ func getExportExcludeColumnList() (*utils.StructMap[sqlname.NameTuple, []string]
 	case TARGET_DB_IMPORTER_ROLE:
 		exportExcluded, err = getSourceExporterExcludedColumns(metaDB)
 	case SOURCE_DB_IMPORTER_ROLE:
-		exportExcluded, err = waitForTargetExporterExcludedColumns(metaDB, targetExporterExcludedColumnsPollInterval, targetExporterExcludedColumnsTimeout)
+		exportExcluded, err = getTargetExporterExcludedColumns(metaDB)
+		if err == nil && exportExcluded == nil {
+			return nil, goerrors.Errorf("export data from target has not recorded its excluded columns")
+		}
 	default:
 		return excludeColumnList, nil
 	}
@@ -521,54 +508,6 @@ func getExportExcludeColumnList() (*utils.StructMap[sqlname.NameTuple, []string]
 		excludeColumnList.Put(tuple, columns)
 	}
 	return excludeColumnList, nil
-}
-
-const (
-	targetExporterExcludedColumnsPollInterval = 2 * time.Second
-	targetExporterExcludedColumnsTimeout      = 5 * time.Minute
-)
-
-// waitForTargetExporterExcludedColumns waits for export data from target to record its excluded columns.
-// Unlike import data to target, which waits for ExportDataDone, import data to source starts first, and that
-// exporter starts only once import data to target has processed cutover, so the timeout counts from then.
-// Nil means not recorded yet: an exporter that excludes nothing records an empty map.
-func waitForTargetExporterExcludedColumns(mdb *metadb.MetaDB, pollInterval time.Duration, timeout time.Duration) (map[string][]string, error) {
-	waitingMessagePrinted := false
-	var waitedSinceCutoverProcessed time.Duration
-	for {
-		excluded, err := getTargetExporterExcludedColumns(mdb)
-		if err != nil {
-			return nil, err
-		}
-		if excluded != nil {
-			if waitingMessagePrinted {
-				log.Infof("export data from target recorded its excluded columns: %v", excluded)
-			}
-			return excluded, nil
-		}
-		msr, err := mdb.GetMigrationStatusRecord()
-		if err != nil {
-			return nil, fmt.Errorf("get migration status record: %w", err)
-		}
-		if msr == nil {
-			return nil, goerrors.Errorf("migration status record not found")
-		}
-		if msr.ExportFromTargetFallBackStarted {
-			return nil, goerrors.Errorf("export data from target started streaming without recording its excluded columns")
-		}
-		if msr.CutoverProcessedByTargetImporter {
-			if waitedSinceCutoverProcessed > timeout {
-				return nil, goerrors.Errorf("timeout waiting for export data from target to record its excluded columns. " +
-					"Ensure 'export data from target' is running, then re-run this command.")
-			}
-			waitedSinceCutoverProcessed += pollInterval
-		}
-		if !waitingMessagePrinted {
-			utils.PrintAndLogf("Waiting for export data from target to start...")
-			waitingMessagePrinted = true
-		}
-		time.Sleep(pollInterval)
-	}
 }
 
 func getExpressionUniqueOrExclusionIndexTablesIfRequired(tableNames []sqlname.NameTuple, overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], cdcPartitionKey string, isFirstRun bool, importDataStatus *metadb.ImportDataStatusRecord) (*utils.StructMap[sqlname.NameTuple, bool], error) {

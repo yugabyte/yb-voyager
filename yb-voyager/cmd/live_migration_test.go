@@ -22,7 +22,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
@@ -889,6 +888,13 @@ func TestGetExportExcludeColumnList(t *testing.T) {
 		assert.Equal(t, []string{"Tracking", "eta"}, columns)
 	})
 
+	t.Run("source importer errors when export data from target recorded no set", func(t *testing.T) {
+		importerRole = SOURCE_DB_IMPORTER_ROLE
+		_, err := getExportExcludeColumnList()
+		require.Error(t, err)
+		assert.Equal(t, "export data from target has not recorded its excluded columns", err.Error())
+	})
+
 	t.Run("source importer resolves the target exporter's set", func(t *testing.T) {
 		importerRole = SOURCE_DB_IMPORTER_ROLE
 		require.NoError(t, metaDB.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
@@ -912,90 +918,6 @@ func TestGetExportExcludeColumnList(t *testing.T) {
 		_, err := getExportExcludeColumnList()
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), `lookup table "test_schema"."missing" of the excluded columns: `)
-	})
-}
-
-func TestWaitForTargetExporterExcludedColumns(t *testing.T) {
-	const pollInterval = 10 * time.Millisecond
-	const timeout = 5 * pollInterval
-	recordTargetExcluded := func(mdb *metadb.MetaDB, excluded map[string][]string) {
-		require.NoError(t, mdb.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
-			r.ExcludedColumns = excluded
-		}))
-	}
-	newMetaDB := func(updateMSR func(*metadb.MigrationStatusRecord)) *metadb.MetaDB {
-		mdb := initMetaDB(t.TempDir())
-		require.NoError(t, mdb.UpdateMigrationStatusRecord(updateMSR))
-		// The record can exist before export data from target records its excluded columns.
-		require.NoError(t, mdb.UpdateExportDataTargetDBExporterStatusRecord(func(*metadb.ExportDataTargetDBExporterStatusRecord) {}))
-		return mdb
-	}
-	type result struct {
-		excluded map[string][]string
-		err      error
-	}
-	waitAsync := func(mdb *metadb.MetaDB) chan result {
-		done := make(chan result, 1)
-		go func() {
-			excluded, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, timeout)
-			done <- result{excluded, err}
-		}()
-		return done
-	}
-	receive := func(done chan result) result {
-		select {
-		case got := <-done:
-			return got
-		case <-time.After(5 * time.Second):
-			t.Fatal("waitForTargetExporterExcludedColumns did not return")
-			return result{}
-		}
-	}
-
-	t.Run("returns a recorded set without waiting", func(t *testing.T) {
-		mdb := newMetaDB(func(*metadb.MigrationStatusRecord) {})
-		recordTargetExcluded(mdb, map[string][]string{`"test_schema"."Shipments"`: {"Tracking", "eta"}})
-		got, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, timeout)
-		require.NoError(t, err)
-		assert.Equal(t, map[string][]string{`"test_schema"."Shipments"`: {"Tracking", "eta"}}, got)
-	})
-
-	t.Run("an empty recorded set means nothing is excluded, not that it is unrecorded", func(t *testing.T) {
-		mdb := newMetaDB(func(*metadb.MigrationStatusRecord) {})
-		recordTargetExcluded(mdb, map[string][]string{})
-		got, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, timeout)
-		require.NoError(t, err)
-		assert.Equal(t, map[string][]string{}, got)
-	})
-
-	t.Run("waits past the timeout until import data to target processes cutover", func(t *testing.T) {
-		mdb := newMetaDB(func(*metadb.MigrationStatusRecord) {})
-		done := waitAsync(mdb)
-		assert.Never(t, func() bool { return len(done) > 0 }, 4*timeout, pollInterval,
-			"export data from target cannot have started before cutover is processed, so there is no timeout yet")
-
-		recordTargetExcluded(mdb, map[string][]string{"test_schema.orders": {"note"}})
-		got := receive(done)
-		require.NoError(t, got.err)
-		assert.Equal(t, map[string][]string{"test_schema.orders": {"note"}}, got.excluded)
-	})
-
-	t.Run("times out once cutover is processed and the set is still not recorded", func(t *testing.T) {
-		mdb := newMetaDB(func(r *metadb.MigrationStatusRecord) { r.CutoverProcessedByTargetImporter = true })
-		got := receive(waitAsync(mdb))
-		require.Error(t, got.err)
-		assert.Equal(t, "timeout waiting for export data from target to record its excluded columns. "+
-			"Ensure 'export data from target' is running, then re-run this command.", got.err.Error())
-	})
-
-	t.Run("a streaming export data from target without a recorded set is an error", func(t *testing.T) {
-		mdb := newMetaDB(func(r *metadb.MigrationStatusRecord) {
-			r.CutoverProcessedByTargetImporter = true
-			r.ExportFromTargetFallBackStarted = true
-		})
-		_, err := waitForTargetExporterExcludedColumns(mdb, pollInterval, time.Hour)
-		require.Error(t, err)
-		assert.Equal(t, "export data from target started streaming without recording its excluded columns", err.Error())
 	})
 }
 
@@ -2049,7 +1971,7 @@ func TestCdcPartitionStrategiesSupportedForImportDataToSource(t *testing.T) {
 		assert.Equal(t, "target database config not found in the migration status record", err.Error())
 	})
 
-	t.Run("fall-back from yugabytedb-amp before import data to source starts", func(t *testing.T) {
+	t.Run("fall-back from yugabytedb-amp", func(t *testing.T) {
 		metaDB = initMetaDB(t.TempDir())
 		setMigrationTargetDBType(t, YUGABYTEDB_AMP)
 		supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
@@ -2063,19 +1985,6 @@ func TestCdcPartitionStrategiesSupportedForImportDataToSource(t *testing.T) {
 		supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
 		require.NoError(t, err)
 		assert.False(t, supported)
-	})
-
-	t.Run("resume of an import data to source started by an older voyager keeps table", func(t *testing.T) {
-		metaDB = initMetaDB(t.TempDir())
-		setMigrationTargetDBType(t, YUGABYTEDB_AMP)
-		require.NoError(t, metaDB.UpdateMigrationStatusRecord(func(r *metadb.MigrationStatusRecord) { r.ImportDataToSourceStarted = true }))
-		supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
-		require.NoError(t, err)
-		assert.False(t, supported)
-
-		strategies, err := getCdcPartitioningStrategyPerTable([]sqlname.NameTuple{testCdcPartitionNameTuple("test_schema", "orders")})
-		require.NoError(t, err)
-		assert.Equal(t, map[string]string{"orders": PARTITION_BY_TABLE}, strategiesByTableName(strategies))
 	})
 }
 
@@ -2141,4 +2050,51 @@ func TestPrepareCdcPartitionKeyForImportDataToSource(t *testing.T) {
 
 	// A resume with unchanged flags re-validates against the persisted map instead of recomputing it.
 	require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
+}
+
+func TestPrepareCdcPartitionKeyForImportDataToSourceWithCustomKey(t *testing.T) {
+	setupCdcOverridesNameRegistry(t)
+	savedMetaDB, savedImporterRole, savedImportType, savedSourceDBType, savedTdb := metaDB, importerRole, importType, sourceDBType, tdb
+	savedKey, savedOverrides := cdcPartitionKey, cdcPartitionKeyOverrides
+	t.Cleanup(func() {
+		metaDB, importerRole, importType, sourceDBType, tdb = savedMetaDB, savedImporterRole, savedImportType, savedSourceDBType, savedTdb
+		cdcPartitionKey, cdcPartitionKeyOverrides = savedKey, savedOverrides
+	})
+	metaDB = initMetaDB(t.TempDir())
+	importerRole, importType, sourceDBType = SOURCE_DB_IMPORTER_ROLE, SNAPSHOT_AND_CHANGES, POSTGRESQL
+	cdcPartitionKey, cdcPartitionKeyOverrides = "auto", `test_schema."Shipments":("Tracking")`
+	setMigrationTargetDBType(t, YUGABYTEDB_AMP)
+
+	shipments, err := namereg.NameReg.LookupTableName(`test_schema."Shipments"`)
+	require.NoError(t, err)
+	tableNames := []sqlname.NameTuple{shipments}
+	tdb = &mockTargetDBForCdcPartitionKeyValidation{tableColumns: []string{"id", "Tracking", "eta"}}
+	require.NoError(t, metaDB.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
+		r.ExcludedColumns = map[string][]string{}
+	}))
+
+	require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
+	require.NoError(t, updateImportDataStartedAndSomeConfigsInMetaDB())
+
+	sourceRecord, err := metaDB.GetImportDataToSourceStatusRecord()
+	require.NoError(t, err)
+	require.NotNil(t, sourceRecord)
+	assert.Equal(t, `test_schema."Shipments":("Tracking")`, sourceRecord.CdcPartitionKeyOverridesConfig)
+	assert.Equal(t, map[string]metadb.CDCPartitionKey{
+		shipments.ForKey(): {Strategy: PARTITION_BY_CUSTOM, Columns: []string{"Tracking"}},
+	}, sourceRecord.TableToCDCPartitionKey)
+
+	t.Run("resume with the same overrides passes", func(t *testing.T) {
+		require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
+	})
+
+	t.Run("resume with changed overrides is rejected", func(t *testing.T) {
+		cdcPartitionKeyOverrides = `test_schema."Shipments":(eta)`
+		t.Cleanup(func() { cdcPartitionKeyOverrides = `test_schema."Shipments":("Tracking")` })
+		err := prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `effective strategy changed for: test_schema."Shipments" (persisted custom key columns: [Tracking], new: [eta]).`)
+		assert.Contains(t, err.Error(), "Re-run import data to source with the cdc-partition-key, cdc-partition-key-overrides and table list it started with.")
+		assert.NotContains(t, err.Error(), "--start-clean")
+	})
 }

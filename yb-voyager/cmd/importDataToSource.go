@@ -65,7 +65,8 @@ func init() {
 	registerFlagsForSourceAndSourceReplica(importDataToSourceCmd)
 	registerImportDataCommonFlags(importDataToSourceCmd)
 	registerImportUsePartitionRootFlagToSource(importDataToSourceCmd)
-	registerCdcPartitionKeyFlags(importDataToSourceCmd)
+	registerCdcPartitionKeyFlags(importDataToSourceCmd,
+		fmt.Sprintf("\n\t\tApplies only after a cutover from --target-db-type %s. Other fall-backs always use table.", YUGABYTEDB_AMP))
 	hideImportFlagsInFallForwardOrBackCmds(importDataToSourceCmd)
 	mustMarkFlagHidden(importDataToSourceCmd, "batch-size")
 

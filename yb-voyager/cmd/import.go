@@ -506,12 +506,12 @@ func registerImportUsePartitionRootFlagToSource(cmd *cobra.Command) {
 
 // registerCdcPartitionKeyFlags registers the CDC partition-key flags on the imports that
 // cdcPartitionStrategiesSupported can allow: import data to target, and import data to source.
-func registerCdcPartitionKeyFlags(cmd *cobra.Command) {
+func registerCdcPartitionKeyFlags(cmd *cobra.Command, usageNote string) {
 	cmd.Flags().StringVar(&cdcPartitionKey, "cdc-partition-key", "auto",
 		`Global strategy for how CDC events are hashed across parallel channels. Supported values: auto, pk, table.
 		auto: Automatically pick pk or table per table (tables with an expression unique index or an exclusion constraint use table).
 		pk: Partition CDC events by primary key.
-		table: Partition CDC events by table (all events for a table share one channel).`)
+		table: Partition CDC events by table (all events for a table share one channel).`+usageNote)
 
 	cmd.Flags().StringVar(&cdcPartitionKeyOverrides, "cdc-partition-key-overrides", "",
 		`Optional per-table CDC partition-key overrides as schema.table:strategy pairs, separated by ';'.
@@ -519,7 +519,7 @@ func registerCdcPartitionKeyFlags(cmd *cobra.Command) {
 		pk: Partition CDC events by primary key.
 		table: Partition CDC events by table (all events for a table share one channel).
 		(col1,col2): Partition CDC events by the given column values (immutable columns).
-		Example: public.orders:table;sales.events:pk;public.payments:(customer_id,region). Unlisted tables keep the global --cdc-partition-key.`)
+		Example: public.orders:table;sales.events:pk;public.payments:(customer_id,region). Unlisted tables keep the global --cdc-partition-key.`+usageNote)
 }
 
 func registerImportDataToTargetFlags(cmd *cobra.Command) {
@@ -542,7 +542,7 @@ Note that for the cases where a table doesn't have a primary key, this may lead 
 	BoolVar(cmd.Flags(), &enableRandomBatchProduction, "enable-random-batch-production", true, "Enable random batch production during data import (default true)")
 	mustMarkFlagHidden(cmd, "enable-random-batch-production")
 
-	registerCdcPartitionKeyFlags(cmd)
+	registerCdcPartitionKeyFlags(cmd, "")
 
 	cmd.Flags().IntVar(&prometheusMetricsPort, "prometheus-metrics-port", 0,
 		"Port for Prometheus metrics server (default: 9101)")

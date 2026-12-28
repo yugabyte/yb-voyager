@@ -513,6 +513,10 @@ func initMetaDB(migrationExportDir string) *metadb.MetaDB {
 	if err != nil {
 		utils.ErrExit("could not init import data status record: %w", err)
 	}
+	err = metaDBInstance.InitImportDataToSourceStatusRecord()
+	if err != nil {
+		utils.ErrExit("could not init import data to source status record: %w", err)
+	}
 	err = metaDBInstance.InitImportDataFileStatusRecord()
 	if err != nil {
 		utils.ErrExit("could not init import data file status record: %w", err)

@@ -214,6 +214,9 @@ func importDataCommandFn(cmd *cobra.Command, args []string) {
 		utils.ErrExit("error while setting import type or identity column metadb key: %w", err)
 	}
 	checkExportDataDoneOrStartedFlag()
+	if importerRole == SOURCE_DB_IMPORTER_ROLE {
+		waitForExportDataFromTargetToStart()
+	}
 
 	msr, err := metaDB.GetMigrationStatusRecord()
 	if err != nil {
@@ -990,8 +993,6 @@ func updateImportDataStartedAndSomeConfigsInMetaDB() error {
 		if err != nil {
 			return goerrors.Errorf("check cdc partition strategy support: %w", err)
 		}
-		// Written before ImportDataToSourceStarted: once that flag is set, a missing config marks an
-		// import started by an older voyager (see cdcPartitionStrategiesSupportedForCurrentImport).
 		if supported {
 			log.Infof("updating import data to source started in meta db with cdc-partition-key: %s, overrides: %q", cdcPartitionKey, cdcPartitionKeyOverrides)
 			err = metaDB.UpdateImportDataToSourceStatusRecord(func(record *metadb.ImportDataStatusRecord) {
@@ -2085,7 +2086,7 @@ func packAndSendImportDataToTargetPayload(status string, errorMsg error) {
 	// Set table list count
 	dataMetrics.TableListCount = len(importTableList)
 
-	importDataStatusRecord, err := getImportDataStatusRecordForImporterRole()
+	importDataStatusRecord, err := metaDB.GetImportDataStatusRecord()
 	if err != nil {
 		log.Warnf("callhome: error getting import data status record for cdc partition key map: %v", err)
 	}
@@ -2489,6 +2490,28 @@ func checkExportDataDoneOrStartedFlag() {
 	} else {
 		utils.PrintAndLogf("Snapshot data export is complete.")
 	}
+}
+
+// waitForExportDataFromTargetToStart waits for the exporter whose events import data to source applies.
+// ExportDataDone was set by export data from source, and import data to source reads what export data
+// from target records before it streams, such as its excluded columns.
+func waitForExportDataFromTargetToStart() {
+	if exportDataFromTargetStarted() {
+		return
+	}
+	utils.PrintAndLogf("Waiting for export data from target to start...")
+	for !exportDataFromTargetStarted() {
+		time.Sleep(2 * time.Second)
+	}
+	utils.PrintAndLogf("Export data from target is started.")
+}
+
+func exportDataFromTargetStarted() bool {
+	msr, err := metaDB.GetMigrationStatusRecord()
+	if err != nil {
+		utils.ErrExit("error getting migration status record for checking ExportFromTargetFallBackStarted: %w", err)
+	}
+	return msr.ExportFromTargetFallBackStarted
 }
 
 func init() {
