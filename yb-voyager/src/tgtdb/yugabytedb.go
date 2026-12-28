@@ -2484,7 +2484,7 @@ SELECT
 	}
 	defer rows.Close()
 
-	var expressionUniqueIndexTablesIncludingLeafPartitions []string
+	var expressionUniqueOrExclusionTablesIncludingLeafPartitions []string
 	for rows.Next() {
 		var schemaName, tableName, indexName, expression string
 		err := rows.Scan(&schemaName, &tableName, &indexName, &expression) // index and expression are only used for logging
@@ -2494,28 +2494,28 @@ SELECT
 
 		log.Infof("table: %s.%s having expression unique or exclusion index %s with expression %s", schemaName, tableName, indexName, expression)
 
-		expressionUniqueIndexTablesIncludingLeafPartitions = append(expressionUniqueIndexTablesIncludingLeafPartitions, fmt.Sprintf("%s.%s", schemaName, tableName))
+		expressionUniqueOrExclusionTablesIncludingLeafPartitions = append(expressionUniqueOrExclusionTablesIncludingLeafPartitions, fmt.Sprintf("%s.%s", schemaName, tableName))
 	}
 
-	var expressionUniqueIndexTables []sqlname.NameTuple
-	for _, t := range expressionUniqueIndexTablesIncludingLeafPartitions {
+	var expressionUniqueOrExclusionTables []sqlname.NameTuple
+	for _, t := range expressionUniqueOrExclusionTablesIncludingLeafPartitions {
 		if rootTable, ok := leafTableToRootTableMap[t]; ok {
 			tuple, ok := tableCatalogNameToTuple[rootTable]
 			if !ok {
 				return nil, goerrors.Errorf("root table %s not found in table catalog name to tuple map", rootTable)
 			}
 			//if its a leaf partition, return the root table
-			expressionUniqueIndexTables = append(expressionUniqueIndexTables, tuple)
+			expressionUniqueOrExclusionTables = append(expressionUniqueOrExclusionTables, tuple)
 		} else {
 			tuple, ok := tableCatalogNameToTuple[t]
 			if !ok {
 				return nil, goerrors.Errorf("table %s not found in table catalog name to tuple map", t)
 			}
 			//if its a normal/root table, return the table itself
-			expressionUniqueIndexTables = append(expressionUniqueIndexTables, tuple)
+			expressionUniqueOrExclusionTables = append(expressionUniqueOrExclusionTables, tuple)
 		}
 	}
-	return lo.UniqBy(expressionUniqueIndexTables, func(t sqlname.NameTuple) string {
+	return lo.UniqBy(expressionUniqueOrExclusionTables, func(t sqlname.NameTuple) string {
 		return t.ForKey()
 	}), nil
 }

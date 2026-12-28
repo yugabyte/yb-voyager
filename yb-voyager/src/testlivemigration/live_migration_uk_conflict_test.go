@@ -1880,7 +1880,7 @@ func TestLiveMigrationCdcPartitionKeyOverridesEquivalentOnResume(t *testing.T) {
 // conflicts on an expression unique index, so `--cdc-partition-key pk` on such a
 // table must be rejected during prepare (before snapshot import). It then confirms
 // the documented remedy — overriding just that table to `table` — is accepted and
-// the snapshot completes. This exercises the real getExpressionUniqueIndexTables
+// the snapshot completes. This exercises the real getExpressionUniqueOrExclusionIndexTables
 // query on the target, which the pure unit tests cannot cover.
 func TestLiveMigrationCdcPartitionKeyRejectsPkOnExpressionUniqueIndex(t *testing.T) {
 	lm := NewLiveMigrationTest(t, &TestConfig{
@@ -3701,7 +3701,7 @@ func TestLiveMigrationCustomCaseSensitiveCdcPartitionKeyNoConflict(t *testing.T)
 // by column *values*, which cannot protect an expression-based unique index (its
 // conflicting value is the expression output, not a stored column). So a
 // `--cdc-partition-key-overrides <table>:(cols)` on such a table must be rejected during
-// prepare, before snapshot import. This exercises the real getExpressionUniqueIndexTables
+// prepare, before snapshot import. This exercises the real getExpressionUniqueOrExclusionIndexTables
 // query on the target, which the pure unit tests cannot cover.
 func TestLiveMigrationCdcPartitionKeyRejectsCustomOnExpressionUniqueIndex(t *testing.T) {
 	t.Parallel()
