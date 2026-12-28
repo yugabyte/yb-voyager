@@ -151,7 +151,8 @@ def migration_completed_checks(tgt):
 	print(f"id returned for password(johnspassword) - {id_returned_ext_test}")
 	assert id_returned_ext_test == 1
 	
-	if not test_type_flags['ff_enabled'] == 'true' and not test_type_flags['fb_enabled'] == 'true':
+	# The list is what a YugabyteDB build ships, which yb-amp does not share.
+	if not test_type_flags['ff_enabled'] == 'true' and not test_type_flags['fb_enabled'] == 'true' and not yb.target_is_yugabytedb_amp():
 		print("Validating the yb supported extensions list:")
 		expectedExtensions = ["adminpack", "amcheck", "autoinc", "bloom", "btree_gin", "btree_gist", "citext", "cube",
 			"dblink", "dict_int", "dict_xsyn", "earthdistance", "file_fdw", "fuzzystrmatch", "hll", "hstore",

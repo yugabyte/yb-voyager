@@ -531,7 +531,7 @@ def migration_completed_checks(tgt):
 		print("misc_types:")
 		expected_pg_lsn_values = ['0/16B6C50', '0/1ABCD00', '0/2FF0010']
 		tgt.assert_distinct_values_of_col("misc_types", "pg_lsn_col", "public", 
-			transform_func=str, expected_distinct_values=expected_pg_lsn_values)
+			transform_func=normalize_pg_lsns, expected_distinct_values=expected_pg_lsn_values)
 		# txid_snapshot type doesn't support DISTINCT, so we cast to text first
 		expected_txid_snapshot_values = ['100:105:101', '200:210:205', '50:52:51']
 		tgt.assert_distinct_text_values_of_col("misc_types", "txid_snapshot_col", "public", 
@@ -543,7 +543,7 @@ def migration_completed_checks(tgt):
 		'{0/3000000,0/4000001,0/5000002}'
 	]
 	tgt.assert_distinct_values_of_col("misc_arrays", "pg_lsn_col", "public", 
-		transform_func=str, expected_distinct_values=expected_pg_lsn_array_values)
+		transform_func=normalize_pg_lsns, expected_distinct_values=expected_pg_lsn_array_values)
 	# txid_snapshot array type doesn't support DISTINCT, so we cast to text first
 	expected_txid_snapshot_array_values = [
 		'{10:20:15,100:105:101,88:90:89}',
@@ -551,6 +551,10 @@ def migration_completed_checks(tgt):
 	]
 	tgt.assert_distinct_text_values_of_col("misc_arrays", "txid_snapshot_col", "public", 
 		expected_distinct_values=expected_txid_snapshot_array_values)
+
+# PostgreSQL 19 zero-pads the low half of an LSN (0/016B6C50), which earlier versions and YugabyteDB print as 0/16B6C50.
+def normalize_pg_lsns(value):
+	return re.sub(r'([0-9A-F]+)/([0-9A-F]+)', lambda m: f"{int(m[1], 16):X}/{int(m[2], 16):X}", str(value))
 
 def YB_specific_checks(tgt):
 	yb.verify_colocation(tgt, "postgresql")

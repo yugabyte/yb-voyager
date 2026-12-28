@@ -22,6 +22,8 @@ const (
 	YUGABYTEDB = "yugabytedb"
 	ORACLE     = "oracle"
 	MYSQL      = "mysql"
+	// YUGABYTEDB_AMP is a fake YugabyteDB AMP endpoint: stock PostgreSQL built from fake_yb_amp/.
+	YUGABYTEDB_AMP = "yugabytedb-amp"
 )
 
 //go:embed test_schemas/postgresql_schema.sql

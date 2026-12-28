@@ -40,6 +40,9 @@ source:
   {% endif %}
 
 target:
+  {% if TARGET_DB_TYPE is defined and TARGET_DB_TYPE != "" %}
+  db-type: {{ TARGET_DB_TYPE }}
+  {% endif %}
   db-host: {{ TARGET_DB_HOST }}
   db-port: {{ TARGET_DB_PORT }}
   db-name: {{ TARGET_DB_NAME }}
@@ -77,7 +80,7 @@ export-data-from-source:
   {% endif %}
 
 import-data-to-target:
-  adaptive-parallelism: {% if RUN_WITHOUT_ADAPTIVE_PARALLELISM is defined and RUN_WITHOUT_ADAPTIVE_PARALLELISM == "true" %}disabled{% else %}balanced{% endif %}
+  adaptive-parallelism: {% if (RUN_WITHOUT_ADAPTIVE_PARALLELISM is defined and RUN_WITHOUT_ADAPTIVE_PARALLELISM == "true") or (TARGET_DB_TYPE is defined and TARGET_DB_TYPE == "yugabytedb-amp") %}disabled{% else %}balanced{% endif %}
   disable-pb: true
   max-retries-streaming: 1
 

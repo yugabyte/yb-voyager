@@ -501,6 +501,7 @@ func TestCutoverToSourceResumption_ImporterCrashBeforeMarkProcessed(t *testing.T
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_importer_before_mark"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -556,6 +557,7 @@ func TestCutoverToSourceResumption_ImporterCrashAfterMarkProcessed(t *testing.T)
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_importer_post_mark"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -615,6 +617,7 @@ func TestCutoverToSourceResumption_ImporterCrashDuringInitNextIteration(t *testi
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_importer_during_init"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -675,6 +678,7 @@ func TestCutoverToSourceResumption_ImporterCrashAfterInitNextIteration(t *testin
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_importer_after_init"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -728,6 +732,7 @@ func TestCutoverToSourceResumption_ImporterCrashBeforeInitNextIteration(t *testi
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_importer_before_init"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -778,6 +783,7 @@ func TestCutoverToSourceResumption_ImporterCrashDuringSetUpNextIterationMSR(t *t
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_importer_during_set_up_next_iteration_msr"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -838,6 +844,7 @@ func TestCutoverToSourceResumption_ExporterCrashAfterMarkProcessed(t *testing.T)
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_exporter_post_mark"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -898,6 +905,7 @@ func TestCutoverToSourceResumption_ExporterCrashAfterDeletingReplicationSlotAndP
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_after_exporter_yb_slot_delete"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)
@@ -946,6 +954,7 @@ func TestCutoverToSourceResumption_ExporterCrashAfterCompletingDebezium(t *testi
 	t.Parallel()
 	lm := NewLiveMigrationTest(t, newCutoverResumptionTestConfig(
 		"test_fb_resumption_after_exporter_debezium_complete"))
+	lm.skipOnYugabyteDBAmp("iterative cutover is not supported")
 	defer lm.Cleanup()
 
 	setupToFallbackStreaming(t, lm)

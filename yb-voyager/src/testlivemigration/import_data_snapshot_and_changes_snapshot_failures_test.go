@@ -85,6 +85,7 @@ func TestImportSnapshotCommitFailureAndResume(t *testing.T) {
 			`DROP SCHEMA IF EXISTS test_schema_import_snap_fail CASCADE;`,
 		},
 	})
+	lm.skipOnYugabyteDBAmp("the importBatchCommitError failpoint is injected only in the YugabyteDB target driver")
 	defer lm.Cleanup()
 
 	err := lm.SetupContainers(ctx)

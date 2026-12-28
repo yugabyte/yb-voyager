@@ -368,6 +368,7 @@ func TestImportCDCEventExecutionFailureAndResume(t *testing.T) {
 			`DROP SCHEMA IF EXISTS test_schema_import_cdc_event_fail CASCADE;`,
 		},
 	})
+	lm.skipOnYugabyteDBAmp("the importCDCExecEventError failpoint is injected only in the YugabyteDB target driver")
 	defer lm.Cleanup()
 
 	err := lm.SetupContainers(ctx)
@@ -508,6 +509,7 @@ func TestImportCDCRetryableDbErrorThenSucceed(t *testing.T) {
 			`DROP SCHEMA IF EXISTS test_schema_import_cdc_retry CASCADE;`,
 		},
 	})
+	lm.skipOnYugabyteDBAmp("the importCDCRetryableExecuteBatchError failpoint is injected only in the YugabyteDB target driver")
 	defer lm.Cleanup()
 
 	err := lm.SetupContainers(ctx)
@@ -620,6 +622,7 @@ func TestImportCDCRetryableAfterCommitErrorSkipsRetry(t *testing.T) {
 			`DROP SCHEMA IF EXISTS test_schema_import_cdc_retry_after_commit CASCADE;`,
 		},
 	})
+	lm.skipOnYugabyteDBAmp("the importCDCRetryableAfterCommitError failpoint is injected only in the YugabyteDB target driver")
 	defer lm.Cleanup()
 
 	err := lm.SetupContainers(ctx)
