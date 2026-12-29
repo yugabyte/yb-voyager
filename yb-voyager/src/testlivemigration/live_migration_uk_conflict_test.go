@@ -208,11 +208,11 @@ func requireFallbackCdcPartitionStrategyIsPkOnAmp(t *testing.T, lm *LiveMigratio
 	require.NoError(t, lm.InitMetaDB(), "failed to initialize meta db")
 	importDataToSourceStatus, err := lm.GetMetaDB().GetImportDataToSourceStatusRecord()
 	require.NoError(t, err, "failed to get import data to source status record")
+	require.NotNil(t, importDataToSourceStatus, "import data to source status record should exist")
 	if !lm.targetIsYugabyteDBAmp() {
-		require.Nil(t, importDataToSourceStatus, "import data to source should persist no cdc partition strategy for a YugabyteDB target")
+		require.Empty(t, importDataToSourceStatus.TableToCDCPartitionKey, "import data to source should persist no cdc partition strategy for a YugabyteDB target")
 		return
 	}
-	require.NotNil(t, importDataToSourceStatus, "import data to source should persist its cdc partition strategy for a yb-amp target")
 	for _, tableSubstring := range tableSubstrings {
 		assertStrategyInMap(t, importDataToSourceStatus.TableToCDCPartitionKey, tableSubstring, cmd.PARTITION_BY_PK)
 	}
