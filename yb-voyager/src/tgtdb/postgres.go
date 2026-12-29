@@ -493,9 +493,7 @@ func queryPGPrimaryKeyColumnsByCatalog(queryFn func(query string) (*sql.Rows, er
 }
 
 // GetPrimaryKeyColumnsForTables returns, for each requested table, its primary-key columns
-// in PK-definition order.
-// Implementing this for completion but not used in Postgres fall-forward/fall-back;
-// this info is only used in fast path import of batches (Target YugabyteDB).
+// in PK-definition order. Import data to source uses it for conflict detection in a fall-back from yb-amp.
 func (pg *TargetPostgreSQL) GetPrimaryKeyColumnsForTables(tables []sqlname.NameTuple, attributeLeafPKToRoot bool) (*utils.StructMap[sqlname.NameTuple, []string], error) {
 	return queryPGPrimaryKeyColumnsByCatalog(pg.Query, tables, attributeLeafPKToRoot)
 }
@@ -744,8 +742,9 @@ func (pg *TargetPostgreSQL) GetNonEmptyTables(tables []sqlname.NameTuple) []sqln
 	return result
 }
 
+// GetTablesHavingExpressionUniqueOrExclusionIndexes is used by import data to source in a fall-back from yb-amp.
 func (pg *TargetPostgreSQL) GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames []sqlname.NameTuple, returnPartitionRootTable bool) ([]sqlname.NameTuple, error) {
-	panic("not implemented")
+	return getTablesHavingExpressionUniqueOrExclusionIndexesForDB(tableNames, returnPartitionRootTable, pg.Query)
 }
 
 func (pg *TargetPostgreSQL) TruncateTables(tables []sqlname.NameTuple) error {

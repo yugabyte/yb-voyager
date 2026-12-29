@@ -691,7 +691,7 @@ func TestConflictLookup_NullsDistinctNotIndexed(t *testing.T) {
 	assert.Empty(t, findConflictForTest(t, cache, incoming))
 }
 
-// Same-PK candidates are gathered by the lookup but rejected by eventsConfict.
+// Same-PK candidates are gathered by the lookup but rejected by the partition-key check.
 func TestConflictLookup_SamePKNoConflict(t *testing.T) {
 	cache := newConflictCacheForTest([][]string{{"email"}})
 	key := map[string]*string{"id": strPtr("1")}
@@ -857,7 +857,7 @@ func TestConflictMetric_CountsBlockedEventOncePerTable(t *testing.T) {
 	assert.Equal(t, expectedCallhomeConflicts, callhomeMetricsCollector.GetCdcConflictCountPerTable())
 }
 
-// RemoveEvents must clear both the primary map and the lookup index.
+// RemoveEvents must clear the lookup index.
 func TestConflictLookup_RemoveDeindexes(t *testing.T) {
 	cache := newConflictCacheForTest([][]string{{"email"}})
 	cached := withAfterFields(&tgtdb.Event{
@@ -873,7 +873,6 @@ func TestConflictLookup_RemoveDeindexes(t *testing.T) {
 	require.NotEmpty(t, cache.vsnToBuckets)
 
 	cache.RemoveEvents(cached)
-	assert.Empty(t, cache.m)
 	assert.Empty(t, cache.ukLookup)
 	assert.Empty(t, cache.vsnToBuckets)
 

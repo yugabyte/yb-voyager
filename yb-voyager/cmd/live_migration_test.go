@@ -112,7 +112,7 @@ func TestProcessEventsRemovesEventFromConflicDetectionCache(t *testing.T) {
 	processEvents(1, evChan, lastAppliedVsn, doneChan, statsReporter, state)
 
 	// Check that the event was removed from the cache
-	if _, ok := conflictDetectionCache.m[e.Vsn]; ok {
+	if _, ok := conflictDetectionCache.vsnToBuckets[e.Vsn]; ok {
 		t.Errorf("Event not removed from conflict detection cache")
 	}
 }
@@ -123,6 +123,8 @@ func TestProcessEventsRemovesEventFromConflicDetectionCache(t *testing.T) {
 func TestProcessEventsRemovesIgnoredEventFromConflicDetectionCache(t *testing.T) {
 	// to simulate the case where source db importer ignores
 	// all events that are not from the target db exporter.
+	savedImporterRole := importerRole
+	t.Cleanup(func() { importerRole = savedImporterRole })
 	importerRole = SOURCE_DB_IMPORTER_ROLE
 	evChan := make(chan *tgtdb.Event, EVENT_CHANNEL_SIZE)
 	lastAppliedVsn := int64(100) // so that event with vsn 1 is ignored.
@@ -161,10 +163,10 @@ func TestProcessEventsRemovesIgnoredEventFromConflicDetectionCache(t *testing.T)
 	processEvents(1, evChan, lastAppliedVsn, doneChan, statsReporter, state)
 
 	// Check that the event was removed from the cache
-	if _, ok := conflictDetectionCache.m[e1.Vsn]; ok {
+	if _, ok := conflictDetectionCache.vsnToBuckets[e1.Vsn]; ok {
 		t.Errorf("Event %v not removed from conflict detection cache", e1)
 	}
-	if _, ok := conflictDetectionCache.m[e2.Vsn]; ok {
+	if _, ok := conflictDetectionCache.vsnToBuckets[e2.Vsn]; ok {
 		t.Errorf("Event %v not removed from conflict detection cache", e2)
 	}
 }
@@ -732,7 +734,12 @@ func uniqueIndexesMap(t sqlname.NameTuple, indexes ...tgtdb.UniqueIndex) *utils.
 // without a live target DB.
 type mockTargetDBForCdcPartitionKeyValidation struct {
 	tgtdb.TargetYugabyteDB
-	tableColumns []string
+	tableColumns                      []string
+	expressionUniqueOrExclusionTables []sqlname.NameTuple
+}
+
+func (m *mockTargetDBForCdcPartitionKeyValidation) GetTablesHavingExpressionUniqueOrExclusionIndexes(_ []sqlname.NameTuple, _ bool) ([]sqlname.NameTuple, error) {
+	return m.expressionUniqueOrExclusionTables, nil
 }
 
 func (m *mockTargetDBForCdcPartitionKeyValidation) GetListOfTableAttributes(_ sqlname.NameTuple) ([]string, error) {
@@ -881,8 +888,25 @@ func TestGetExportExcludeColumnList(t *testing.T) {
 		assert.Equal(t, []string{"Tracking", "eta"}, columns)
 	})
 
-	t.Run("other importers get an empty map", func(t *testing.T) {
+	t.Run("source importer errors when export data from target recorded no set", func(t *testing.T) {
 		importerRole = SOURCE_DB_IMPORTER_ROLE
+		_, err := getExportExcludeColumnList()
+		require.Error(t, err)
+		assert.Equal(t, "export data from target has not recorded its excluded columns", err.Error())
+	})
+
+	t.Run("source importer resolves the target exporter's set", func(t *testing.T) {
+		importerRole = SOURCE_DB_IMPORTER_ROLE
+		require.NoError(t, metaDB.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
+			r.ExcludedColumns = map[string][]string{shipments.ForKey(): {"eta"}}
+		}))
+		got, err := getExportExcludeColumnList()
+		require.NoError(t, err)
+		assert.Equal(t, map[string][]string{shipments.ForOutput(): {"eta"}}, excludedColumnsByTableName(got))
+	})
+
+	t.Run("other importers get an empty map", func(t *testing.T) {
+		importerRole = SOURCE_REPLICA_DB_IMPORTER_ROLE
 		got, err := getExportExcludeColumnList()
 		require.NoError(t, err)
 		assert.Equal(t, map[string][]string{}, excludedColumnsByTableName(got))
@@ -958,7 +982,7 @@ func TestPrepareCdcPartitionKeyResumeChecksPersistedStrategyAgainstExcludedColum
 			"  test_schema.audit uses custom key column(s) [region, Email] that are excluded via --exclude-column-list; use pk, table, or a custom key without them\n"+
 			"  test_schema.orders uses pk, but its unique index(es) orders_email_key [email] contain column(s) excluded via --exclude-column-list; use table\n"+
 			"The cdc-partition-key cannot change after import data has started. "+
-			"Re-run import data with --start-clean.", err.Error())
+			"Use --start-clean to start a fresh import with the new configuration.", err.Error())
 	})
 }
 
@@ -1035,6 +1059,9 @@ func TestResolveCdcPartitionKeyOverrides(t *testing.T) {
 // per-table strategy must be rejected.
 func TestValidateCdcPartitioningStrategyUnchanged(t *testing.T) {
 	setupCdcOverridesNameRegistry(t)
+	savedImporterRole := importerRole
+	t.Cleanup(func() { importerRole = savedImporterRole })
+	importerRole = TARGET_DB_IMPORTER_ROLE
 
 	// The resume path recomputes the strategy (including generated-stored columns) from the
 	// source-captured metaDB record on every run. Provide an empty (captured) record so it
@@ -1289,7 +1316,40 @@ func TestValidateCdcPartitionKeyFlags(t *testing.T) {
 		require.NoError(t, cmd.Flags().Set("cdc-partition-key", "pk"))
 		err := validateCdcPartitionKeyFlags(cmd)
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "only supported for PostgreSQL source")
+		assert.Equal(t, "--cdc-partition-key / --cdc-partition-key-overrides are only supported for import data to target from a PostgreSQL source, "+
+			"and for import data to source after a cutover from --target-db-type yugabytedb-amp", err.Error())
+	})
+
+	t.Run("import data to source: allowed after a cutover from yugabytedb-amp, rejected from yugabytedb", func(t *testing.T) {
+		setValidContext()
+		seedMetaDB(t, nil)
+		importerRole = SOURCE_DB_IMPORTER_ROLE
+		setMigrationTargetDBType(t, YUGABYTEDB_AMP)
+		cmd := newCmd()
+		require.NoError(t, cmd.Flags().Set("cdc-partition-key", "pk"))
+		require.NoError(t, validateCdcPartitionKeyFlags(cmd))
+
+		setMigrationTargetDBType(t, YUGABYTEDB)
+		err := validateCdcPartitionKeyFlags(cmd)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "are only supported for import data to target from a PostgreSQL source")
+	})
+
+	t.Run("import data to source: change of cdc-partition-key on resume is rejected against its own record", func(t *testing.T) {
+		setValidContext()
+		seedMetaDB(t, nil)
+		importerRole = SOURCE_DB_IMPORTER_ROLE
+		setMigrationTargetDBType(t, YUGABYTEDB_AMP)
+		require.NoError(t, metaDB.UpdateMigrationStatusRecord(func(r *metadb.MigrationStatusRecord) { r.ImportDataToSourceStarted = true }))
+		require.NoError(t, metaDB.UpdateImportDataToSourceStatusRecord(func(r *metadb.ImportDataStatusRecord) {
+			r.ImportDataStarted = true
+			r.CdcPartitioningStrategyConfig = PARTITION_BY_PK
+		}))
+		cmd := newCmd()
+		require.NoError(t, cmd.Flags().Set("cdc-partition-key", PARTITION_BY_TABLE))
+		err := validateCdcPartitionKeyFlags(cmd)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "changing cdc-partition-key is not allowed after the import data has started. Current: pk, new: table")
 	})
 
 	t.Run("rejects empty cdc-partition-key", func(t *testing.T) {
@@ -1726,6 +1786,21 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		assert.EqualError(t, err, strategyChangedErr(`test_schema.orders (persisted: "pk", new: "custom")`))
 	})
 
+	t.Run("a change rejected for import data to source does not point at --start-clean", func(t *testing.T) {
+		savedImporterRole := importerRole
+		t.Cleanup(func() { importerRole = savedImporterRole })
+		importerRole = SOURCE_DB_IMPORTER_ROLE
+		resolved := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
+		for _, table := range tableNames {
+			resolved.Put(table, cdcPartitionKeyOverride{Strategy: PARTITION_BY_PK})
+		}
+		err := diffCdcPartitioningStrategy(resolved, customStored("customer_id").TableToCDCPartitionKey)
+		assert.EqualError(t, err, "change in cdc-partition-key-overrides in between runs detected: "+
+			"changing cdc-partition-key / cdc-partition-key-overrides is not allowed after the import data has started; "+
+			`effective strategy changed for: test_schema.orders (persisted: "custom", new: "pk").`+
+			"\nRe-run import data to source with the cdc-partition-key, cdc-partition-key-overrides and table list it started with.")
+	})
+
 	t.Run("table to custom is rejected", func(t *testing.T) {
 		cdcPartitionKey = PARTITION_BY_PK
 		cdcPartitionKeyOverrides = "test_schema.orders:(customer_id)"
@@ -1775,7 +1850,7 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		// The semantic guard short-circuits when the overrides string is unchanged, so the global
 		// pk->table change (override still present) is caught by the flag-level raw compare.
 		err := runFlagGuard(t, PARTITION_BY_PK, PARTITION_BY_TABLE, "test_schema.orders:table")
-		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: pk, new: table\n Use --start-clean to start a fresh import with the new partition key.")
+		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: pk, new: table\n Use --start-clean to start a fresh import with the new configuration.")
 	})
 
 	t.Run("global auto to pk is rejected even when effectively equivalent", func(t *testing.T) {
@@ -1783,7 +1858,7 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		// though, with no expression-UK tables, auto resolves to pk everywhere. (Overrides, by
 		// contrast, are compared semantically.) If this ever becomes accepted, update this test.
 		err := runFlagGuard(t, "auto", PARTITION_BY_PK, "")
-		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: auto, new: pk\n Use --start-clean to start a fresh import with the new partition key.")
+		assert.EqualError(t, err, "changing cdc-partition-key is not allowed after the import data has started. Current: auto, new: pk\n Use --start-clean to start a fresh import with the new configuration.")
 	})
 
 	// --- accepted (no-op) changes ---
@@ -1823,8 +1898,8 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		cdcPartitionKeyOverrides = "test_schema.orders:(customer_id) " // whitespace-differ to force recompute
 		err := validateCdcPartitioningStrategyUnchanged(tableNames, storedTwoTables, emptyUK)
 		assert.EqualError(t, err, "change in cdc-partition-key-overrides in between runs detected: "+
-			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" is in the current import table list but was not part of the original import; "+
-			"use --start-clean to start a fresh import with the new configuration\n")
+			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" is in the current import table list but was not part of the original import. "+
+			"Use --start-clean to start a fresh import with the new configuration.\n")
 	})
 
 	t.Run("import table list shrunk on resume is rejected", func(t *testing.T) {
@@ -1833,8 +1908,8 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		cdcPartitionKeyOverrides = "test_schema.orders:(customer_id) " // whitespace-differ to force recompute
 		err := validateCdcPartitioningStrategyUnchanged([]sqlname.NameTuple{orders, events}, customStored("customer_id"), emptyUK)
 		assert.EqualError(t, err, "change in cdc-partition-key-overrides in between runs detected: "+
-			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" was part of the original import but is missing from the current import table list; "+
-			"use --start-clean to start a fresh import with the new configuration\n")
+			"cdc-partition-key-overrides: table \"test_schema\".\"orders_part\" was part of the original import but is missing from the current import table list. "+
+			"Use --start-clean to start a fresh import with the new configuration.\n")
 	})
 
 	// --- custom key equal to the primary key columns is accepted ---
@@ -1851,5 +1926,175 @@ func TestCustomKeyResumeGuardChangeCases(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, PARTITION_BY_CUSTOM, got.Strategy)
 		assert.Equal(t, []string{"id"}, got.Columns)
+	})
+}
+
+func setMigrationTargetDBType(t *testing.T, targetDBType string) {
+	t.Helper()
+	require.NoError(t, metaDB.UpdateMigrationStatusRecord(func(r *metadb.MigrationStatusRecord) {
+		r.TargetDBConf = &tgtdb.TargetConf{TargetDBType: targetDBType}
+	}))
+}
+
+func TestCdcPartitionStrategiesSupported(t *testing.T) {
+	tests := []struct {
+		importerRole          string
+		sourceDBType          string
+		migrationTargetDBType string
+		supported             bool
+	}{
+		{TARGET_DB_IMPORTER_ROLE, POSTGRESQL, YUGABYTEDB, true},
+		{TARGET_DB_IMPORTER_ROLE, POSTGRESQL, YUGABYTEDB_AMP, true},
+		{TARGET_DB_IMPORTER_ROLE, ORACLE, YUGABYTEDB, false},
+		{SOURCE_DB_IMPORTER_ROLE, POSTGRESQL, YUGABYTEDB_AMP, true},
+		{SOURCE_DB_IMPORTER_ROLE, POSTGRESQL, YUGABYTEDB, false},
+		{SOURCE_DB_IMPORTER_ROLE, ORACLE, YUGABYTEDB, false},
+		{SOURCE_REPLICA_DB_IMPORTER_ROLE, POSTGRESQL, YUGABYTEDB, false},
+		{IMPORT_FILE_ROLE, "", YUGABYTEDB, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.importerRole+"/"+tt.sourceDBType+"/"+tt.migrationTargetDBType, func(t *testing.T) {
+			assert.Equal(t, tt.supported, cdcPartitionStrategiesSupported(tt.importerRole, tt.sourceDBType, tt.migrationTargetDBType))
+		})
+	}
+}
+
+func TestCdcPartitionStrategiesSupportedForImportDataToSource(t *testing.T) {
+	savedMetaDB, savedImporterRole, savedSourceDBType := metaDB, importerRole, sourceDBType
+	t.Cleanup(func() { metaDB, importerRole, sourceDBType = savedMetaDB, savedImporterRole, savedSourceDBType })
+	importerRole, sourceDBType = SOURCE_DB_IMPORTER_ROLE, POSTGRESQL
+
+	t.Run("missing target config is an error", func(t *testing.T) {
+		metaDB = initMetaDB(t.TempDir())
+		_, err := cdcPartitionStrategiesSupportedForCurrentImport()
+		require.Error(t, err)
+		assert.Equal(t, "target database config not found in the migration status record", err.Error())
+	})
+
+	t.Run("fall-back from yugabytedb-amp", func(t *testing.T) {
+		metaDB = initMetaDB(t.TempDir())
+		setMigrationTargetDBType(t, YUGABYTEDB_AMP)
+		supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
+		require.NoError(t, err)
+		assert.True(t, supported)
+	})
+
+	t.Run("fall-back from yugabytedb", func(t *testing.T) {
+		metaDB = initMetaDB(t.TempDir())
+		setMigrationTargetDBType(t, YUGABYTEDB)
+		supported, err := cdcPartitionStrategiesSupportedForCurrentImport()
+		require.NoError(t, err)
+		assert.False(t, supported)
+	})
+}
+
+// TestPrepareCdcPartitionKeyForImportDataToSource covers fall-back from yugabytedb-amp: the strategy is
+// resolved like for import data to target, but kept in the import data to source record so that it
+// does not overwrite the target importer's.
+func TestPrepareCdcPartitionKeyForImportDataToSource(t *testing.T) {
+	setupCdcOverridesNameRegistry(t)
+	savedMetaDB, savedImporterRole, savedImportType, savedSourceDBType, savedTdb := metaDB, importerRole, importType, sourceDBType, tdb
+	savedKey, savedOverrides := cdcPartitionKey, cdcPartitionKeyOverrides
+	t.Cleanup(func() {
+		metaDB, importerRole, importType, sourceDBType, tdb = savedMetaDB, savedImporterRole, savedImportType, savedSourceDBType, savedTdb
+		cdcPartitionKey, cdcPartitionKeyOverrides = savedKey, savedOverrides
+	})
+	metaDB = initMetaDB(t.TempDir())
+	importerRole, importType, sourceDBType = SOURCE_DB_IMPORTER_ROLE, SNAPSHOT_AND_CHANGES, POSTGRESQL
+	cdcPartitionKey, cdcPartitionKeyOverrides = "auto", ""
+	setMigrationTargetDBType(t, YUGABYTEDB_AMP)
+
+	lookup := func(name string) sqlname.NameTuple {
+		nt, err := namereg.NameReg.LookupTableName(name)
+		require.NoError(t, err)
+		return nt
+	}
+	orders, events, audit := lookup("test_schema.orders"), lookup("test_schema.events"), lookup("test_schema.audit")
+	tableNames := []sqlname.NameTuple{orders, events, audit}
+	tdb = &mockTargetDBForCdcPartitionKeyValidation{expressionUniqueOrExclusionTables: []sqlname.NameTuple{audit}}
+	targetImporterStrategies := map[string]metadb.CDCPartitionKey{orders.ForKey(): {Strategy: PARTITION_BY_TABLE}}
+	require.NoError(t, metaDB.UpdateImportDataStatusRecord(func(r *metadb.ImportDataStatusRecord) {
+		r.TableToCDCPartitionKey = targetImporterStrategies
+	}))
+	require.NoError(t, metaDB.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
+		r.ExcludedColumns = map[string][]string{}
+	}))
+
+	require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
+	require.NoError(t, updateImportDataStartedAndSomeConfigsInMetaDB())
+
+	sourceRecord, err := metaDB.GetImportDataToSourceStatusRecord()
+	require.NoError(t, err)
+	require.NotNil(t, sourceRecord)
+	assert.True(t, sourceRecord.ImportDataStarted)
+	assert.Equal(t, "auto", sourceRecord.CdcPartitioningStrategyConfig)
+	assert.Equal(t, map[string]metadb.CDCPartitionKey{
+		orders.ForKey(): {Strategy: PARTITION_BY_PK},
+		events.ForKey(): {Strategy: PARTITION_BY_PK},
+		audit.ForKey():  {Strategy: PARTITION_BY_TABLE},
+	}, sourceRecord.TableToCDCPartitionKey)
+	assert.Equal(t, []string{audit.ForKey()}, sourceRecord.CdcExpressionUniqueIndexTables)
+
+	targetRecord, err := metaDB.GetImportDataStatusRecord()
+	require.NoError(t, err)
+	assert.Equal(t, targetImporterStrategies, targetRecord.TableToCDCPartitionKey)
+	assert.False(t, targetRecord.ImportDataStarted)
+
+	strategies, err := getCdcPartitioningStrategyPerTable(tableNames)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{
+		"orders": PARTITION_BY_PK,
+		"events": PARTITION_BY_PK,
+		"audit":  PARTITION_BY_TABLE,
+	}, strategiesByTableName(strategies))
+
+	// A resume with unchanged flags re-validates against the persisted map instead of recomputing it.
+	require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
+}
+
+func TestPrepareCdcPartitionKeyForImportDataToSourceWithCustomKey(t *testing.T) {
+	setupCdcOverridesNameRegistry(t)
+	savedMetaDB, savedImporterRole, savedImportType, savedSourceDBType, savedTdb := metaDB, importerRole, importType, sourceDBType, tdb
+	savedKey, savedOverrides := cdcPartitionKey, cdcPartitionKeyOverrides
+	t.Cleanup(func() {
+		metaDB, importerRole, importType, sourceDBType, tdb = savedMetaDB, savedImporterRole, savedImportType, savedSourceDBType, savedTdb
+		cdcPartitionKey, cdcPartitionKeyOverrides = savedKey, savedOverrides
+	})
+	metaDB = initMetaDB(t.TempDir())
+	importerRole, importType, sourceDBType = SOURCE_DB_IMPORTER_ROLE, SNAPSHOT_AND_CHANGES, POSTGRESQL
+	cdcPartitionKey, cdcPartitionKeyOverrides = "auto", `test_schema."Shipments":("Tracking")`
+	setMigrationTargetDBType(t, YUGABYTEDB_AMP)
+
+	shipments, err := namereg.NameReg.LookupTableName(`test_schema."Shipments"`)
+	require.NoError(t, err)
+	tableNames := []sqlname.NameTuple{shipments}
+	tdb = &mockTargetDBForCdcPartitionKeyValidation{tableColumns: []string{"id", "Tracking", "eta"}}
+	require.NoError(t, metaDB.UpdateExportDataTargetDBExporterStatusRecord(func(r *metadb.ExportDataTargetDBExporterStatusRecord) {
+		r.ExcludedColumns = map[string][]string{}
+	}))
+
+	require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
+	require.NoError(t, updateImportDataStartedAndSomeConfigsInMetaDB())
+
+	sourceRecord, err := metaDB.GetImportDataToSourceStatusRecord()
+	require.NoError(t, err)
+	require.NotNil(t, sourceRecord)
+	assert.Equal(t, `test_schema."Shipments":("Tracking")`, sourceRecord.CdcPartitionKeyOverridesConfig)
+	assert.Equal(t, map[string]metadb.CDCPartitionKey{
+		shipments.ForKey(): {Strategy: PARTITION_BY_CUSTOM, Columns: []string{"Tracking"}},
+	}, sourceRecord.TableToCDCPartitionKey)
+
+	t.Run("resume with the same overrides passes", func(t *testing.T) {
+		require.NoError(t, prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]()))
+	})
+
+	t.Run("resume with changed overrides is rejected", func(t *testing.T) {
+		cdcPartitionKeyOverrides = `test_schema."Shipments":(eta)`
+		t.Cleanup(func() { cdcPartitionKeyOverrides = `test_schema."Shipments":("Tracking")` })
+		err := prepareCdcPartitionKey(tableNames, utils.NewStructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), `effective strategy changed for: test_schema."Shipments" (persisted custom key columns: [Tracking], new: [eta]).`)
+		assert.Contains(t, err.Error(), "Re-run import data to source with the cdc-partition-key, cdc-partition-key-overrides and table list it started with.")
+		assert.NotContains(t, err.Error(), "--start-clean")
 	})
 }

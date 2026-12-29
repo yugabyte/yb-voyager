@@ -122,14 +122,6 @@ UPDATE example_table SET email = 'user42@example.com' WHERE id = 3;
 */
 type ConflictDetectionCache struct {
 	sync.Mutex
-	/*
-		m caches separate copy of events not pointer, otherwise it will be modified by ConvertEvent() causing issue in events comparison for conflict detection
-		ConvertEvent() in some case modifies schemaName, tableName and before after values
-
-		Worst event size can be 7kb for 30-50 columns in the table
-		so for the 500000 events (100 channels * 500 events per channel) at worst in the cache it will be 500000 * 7kb = 3.5GB
-	*/
-	m                    map[int64]*tgtdb.Event
 	cond                 *sync.Cond
 	tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]
 	evChans              []chan *tgtdb.Event
@@ -152,9 +144,6 @@ type ConflictDetectionCache struct {
 		The key encodes: table + unique-index position + the index-column value tuple of
 		the cached event's BeforeFields (see computeConflictBucketKey). The value is the
 		set of cached events (by VSN) whose BeforeFields produce that tuple.
-
-		Only used for the normal source path; target-DB-exporter events have nil
-		BeforeFields and are therefore never indexed here.
 	*/
 	ukLookup map[string]map[int64]*tgtdb.Event
 	// vsnToBuckets records, per cached event VSN, the bucket keys it was added to,
@@ -164,7 +153,6 @@ type ConflictDetectionCache struct {
 
 func NewConflictDetectionCache(tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex], evChans []chan *tgtdb.Event, sourceDBType string, tablePartitionKeyMap *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], importerRole string) *ConflictDetectionCache {
 	c := &ConflictDetectionCache{}
-	c.m = make(map[int64]*tgtdb.Event)
 	c.cond = sync.NewCond(&c.Mutex)
 	c.tableToUniqueIndexes = tableToUniqueIndexes
 	c.sourceDBType = sourceDBType
@@ -199,14 +187,9 @@ func (c *ConflictDetectionCache) Put(event *tgtdb.Event) error {
 	// caches a separate copy of the event, not a pointer, otherwise it will be modified
 	// by ConvertEvent() causing issues in events comparison for conflict detection.
 	cachedEvent := event.Copy()
-	if isTargetDBExporter(event.ExporterRole) {
-		//TODO: see if we should remove this now as per PARTITION_BY_TABLE
-		c.m[cachedEvent.Vsn] = cachedEvent
-	} else {
-		err := c.indexEventLocked(cachedEvent)
-		if err != nil {
-			return err
-		}
+	err := c.indexEventLocked(cachedEvent)
+	if err != nil {
+		return err
 	}
 	log.Debugf("adding event vsn(%d) to conflict cache for table %s", event.Vsn, event.TableNameTup.ForOutput())
 	return nil
@@ -216,7 +199,7 @@ func (c *ConflictDetectionCache) Put(event *tgtdb.Event) error {
 // unique index of its table whose columns are all present (and indexable) in the
 // event's BeforeFields. An UPDATE is only indexed for the unique indexes it is relevant
 // for (see indexRelevantForUpdate); a DELETE is indexed for every unique index. It is a
-// no-op for events with nil/empty BeforeFields (e.g. target-DB-exporter events).
+// no-op for events with nil/empty BeforeFields (e.g. events exported from YugabyteDB).
 // Caller must hold the lock.
 func (c *ConflictDetectionCache) indexEventLocked(event *tgtdb.Event) error {
 	uniqueIndexes, _ := c.tableToUniqueIndexes.Get(event.TableNameTup)
@@ -300,13 +283,9 @@ func (c *ConflictDetectionCache) WaitUntilNoConflict(incomingEvent *tgtdb.Event)
 				injectUniqueKeyConflictDetectedFailpoint(cachedEvent, incomingEvent)
 			}
 			// Concise INFO once per blocked incoming event; the per-index/column-value
-			// detail is logged at DEBUG in findValueConflictLocked. The target-DB-exporter
-			// path already emits its own "conflict detected" INFO in eventsConfict, so here
-			// we only log at DEBUG for that path to avoid double counting.
+			// detail is logged at DEBUG in findValueConflictLocked.
 			cachedVsns := lo.Map(info.eventsConflicting, func(e *tgtdb.Event, _ int) int64 { return e.Vsn })
-			if isTargetDBExporter(incomingEvent.ExporterRole) {
-				log.Debugf("event(vsn=%d) waiting for in-flight event(s) %v to be applied", incomingEvent.Vsn, cachedVsns)
-			} else if !conflictLogged {
+			if !conflictLogged {
 				log.Infof("conflict detected: event(vsn=%d) on table %s, unique index %s (columns %s) with matched value [%s] (%s conflict) waiting for in-flight event(s) %v to be applied",
 					incomingEvent.Vsn, incomingEvent.TableNameTup.ForOutput(), info.indexName, strings.Join(info.indexColumns, ", "), info.matchedValue, info.matchType, cachedVsns)
 			} else {
@@ -361,29 +340,14 @@ type Conflict struct {
 }
 
 // findConflictLocked returns the cached events that conflict with the incoming event,
-// or an empty slice if there is none, along with detail describing the value-path match
-// (empty conflictInfo on the target-DB-exporter path). Caller must hold the lock.
+// or an empty slice if there is none, along with detail describing the value-path match.
+// Caller must hold the lock.
 //
-// For the target-DB-exporter path (fall-back/fall-forward) conflicts are table-level
-// and value-agnostic (see eventsConfict), so we retain the full scan over the cache.
-// For the normal source path we use the value-keyed lookup index (findValueConflictLocked).
+// Events exported from the target use the same value-keyed path: only fall-back from yb-amp
+// routes them by pk, and the PostgreSQL connector exports their full before-images. Every other
+// target-exporter stream uses PARTITION_BY_TABLE (see cdcPartitionStrategiesSupported), so
+// shouldHandleConflicts never sends its events here.
 func (c *ConflictDetectionCache) findConflictLocked(incomingEvent *tgtdb.Event) ([]Conflict, error) {
-	if isTargetDBExporter(incomingEvent.ExporterRole) {
-		for _, cachedEvent := range c.m {
-			log.Debugf("checking conflict for event(vsn=%d) and event(vsn=%d)", cachedEvent.Vsn, incomingEvent.Vsn)
-			if c.eventsConfict(cachedEvent, incomingEvent) {
-				return []Conflict{{
-					indexName:         "",
-					eventsConflicting: []*tgtdb.Event{cachedEvent},
-					indexColumns:      []string{},
-					matchType:         "",
-					matchedValue:      "",
-				}}, nil
-			}
-		}
-		return []Conflict{}, nil
-	}
-
 	return c.findValueConflictLocked(incomingEvent)
 }
 
@@ -395,8 +359,7 @@ func (c *ConflictDetectionCache) findConflictLocked(incomingEvent *tgtdb.Event) 
 // incoming event's Fields (before-after) or BeforeFields (before-before) AND the two
 // events have different partition keys. The exact value equality (including column
 // existence and NULLS [NOT] DISTINCT semantics) is already guaranteed by the bucket-key
-// match built in computeConflictBucketKey, so - unlike the full-scan target path - this
-// does not re-run eventsConfict. The only residual filter is the partition-key exclusion
+// match built in computeConflictBucketKey. The only residual filter is the partition-key exclusion
 // (getEventsWithDifferentPartitionKey): events that share the incoming event's partition
 // key are routed to the same channel and applied in order, so they are never
 // cross-channel conflicts. The partition key is the PK under PARTITION_BY_PK and the
@@ -611,8 +574,7 @@ const (
 
 // computeConflictBucketKey builds an unambiguous lookup key for the given table,
 // unique-index name and the index-column values found in fields. It returns
-// ok=false when the tuple is not indexable, mirroring the conflict semantics in
-// uniqueIndexColumnsExistInBothFields and uniqueKeyColumnValuesEqual:
+// ok=false when the tuple is not indexable, which is when it can never conflict:
 //   - a column is missing from fields, OR
 //   - a column value is NULL under the default NULLS DISTINCT (NULLs never conflict).
 //
@@ -656,12 +618,7 @@ func (c *ConflictDetectionCache) RemoveEvents(events ...*tgtdb.Event) {
 	eventsRemoved := false
 
 	for _, event := range events {
-		if _, ok := c.m[event.Vsn]; ok {
-			//event is in main cache
-			delete(c.m, event.Vsn)
-			eventsRemoved = true
-		} else if _, ok := c.vsnToBuckets[event.Vsn]; ok {
-			//event is in lookup index
+		if _, ok := c.vsnToBuckets[event.Vsn]; ok {
 			c.deindexEventLocked(event.Vsn)
 			eventsRemoved = true
 		}
@@ -787,227 +744,6 @@ bucket nor checked against it (see indexRelevantForUpdate); partial indexes keep
 before-before check because a predicate-only change can move the row in or out of the index.
 */
 
-func (c *ConflictDetectionCache) eventsConfict(cachedEvent *tgtdb.Event, incomingEvent *tgtdb.Event) bool {
-	if !c.eventsAreOfSameTable(cachedEvent, incomingEvent) {
-		return false
-	}
-
-	if c.sameTableEventsHaveSamePK(cachedEvent, incomingEvent) {
-		return false
-	}
-
-	uniqueIndexes, _ := c.tableToUniqueIndexes.Get(cachedEvent.TableNameTup)
-	if isTargetDBExporter(incomingEvent.ExporterRole) {
-		uniqueKeyColumns := make([]string, 0) // flattening the unique indexes to get the unique key columns
-		for _, index := range uniqueIndexes {
-			uniqueKeyColumns = append(uniqueKeyColumns, index.Columns...)
-		}
-		/*
-			Not checking for value of unique key values conflict in case of export from yb because of inconsistency issues in before values of events provided by yb-cdc
-			TODO(future): Fix this in our debezium voyager plugin
-
-			For now, we just check if the event is from same table then we consider it as a conflict
-
-			For the export data from target - we don't check for conflicts because we have default partition by table cdc strategy for import data to source/source-replica
-			so there won't be any conflicts detected as all the events for a table will be in the same channel.
-
-			In case user changes the cdc strategy to partition by pk/auto then we need to check for conflicts as we will execute the events for a table in different channels based on PK.
-		*/
-		conflict := false
-		if cachedEvent.Op == "d" {
-			// future: https://yugabyte.atlassian.net/browse/DB-9681
-			conflict = true
-		} else if cachedEvent.Op == "u" {
-			// if both events are dealing with the same unique key columns then we consider it as a conflict
-			cachedEventCols := lo.Keys(cachedEvent.Fields)
-			incomingEventCols := lo.Keys(incomingEvent.Fields)
-			ukList := lo.Intersect(cachedEventCols, uniqueKeyColumns)
-			if lo.Some(incomingEventCols, ukList) {
-				conflict = true
-			}
-		}
-
-		if conflict {
-			log.Infof("conflict detected for table %s, between event1(vsn=%d) and event2(vsn=%d)", cachedEvent.TableNameTup.ForOutput(), cachedEvent.Vsn, incomingEvent.Vsn)
-		}
-		return conflict
-	}
-
-	for _, index := range uniqueIndexes {
-		if c.uniqueIndexConflicts(cachedEvent, incomingEvent, index) {
-			return true
-		}
-	}
-	return false
-}
-
-func (c *ConflictDetectionCache) uniqueIndexConflicts(cachedEvent *tgtdb.Event, incomingEvent *tgtdb.Event, index tgtdb.UniqueIndex) bool {
-	if c.checkUniqueIndexBeforeAfterConflict(cachedEvent, incomingEvent, index) {
-		return true
-	}
-	if c.checkUniqueIndexBeforeBeforeConflict(cachedEvent, incomingEvent, index) {
-		return true
-	}
-	return false
-}
-
-func (c *ConflictDetectionCache) checkUniqueIndexBeforeAfterConflict(cachedEvent *tgtdb.Event, incomingEvent *tgtdb.Event, index tgtdb.UniqueIndex) bool {
-	indexColumns := index.Columns
-	// Check conflict: cachedEvent.BeforeFields[index columns] == incomingEvent.Fields[index columns]
-	if !uniqueIndexColumnsExistInBothFields(cachedEvent.BeforeFields, incomingEvent.Fields, indexColumns) {
-		return false
-	}
-	if !uniqueIndexColumnValuesEqual(cachedEvent.BeforeFields, incomingEvent.Fields, indexColumns, index.NullsNotDistinct) {
-		return false
-	}
-
-	//for logging purposes
-	cachedEventBeforeVal := formatUniqueIndexColumnValuesForLog(cachedEvent.BeforeFields, indexColumns)
-	incomingEventAfterVal := formatUniqueIndexColumnValuesForLog(incomingEvent.Fields, indexColumns)
-	/*
-		If uk column is changes then it is a pure conflict
-		Handles all cases of UPDATE-UPDATE, UPDATE-INSERT, DELETE-INSERT, DELETE-UPDATE
-
-		If uk is not changed but the partial predicate is updated in cached and the same uk with before predicate is inserted in the incoming event then it is a conflict due to partial predicate
-		handles UPDATE-INSERT, DELETE-INSERT
-
-		False positives can be detected in case of conflict detected due to partial predicate but the unique key column is actually changed
-		1. UPDATE-INSERT:
-			UK - check_id where most_recent
-			1 10 t
-			UPDATE 1 10 true->false
-			INSERT 2 10 false
-			In this case, the conflict is detected due to partial predicate because the unique key column is same for both the events and the Update is removing the index key
-			but the insert is not adding the index key so they can be processed in parallel
-
-			UK - check_id where most_recent
-			1 10 t xyz
-			UPDATE 1 10 xyz->abc
-			INSERT 2 10 false
-			In this case, the conflict is detected due to partial predicate because the unique key column is same for both the events but the Update is neither removing nor adding the index key,
-			the insert is also not adding the index key so they can be processed in parallel
-
-		2. DELETE-INSERT:
-			UK - check_id where most_recent
-			1 10 t
-			DELETE 1
-			INSERT 2 10 false
-			In this case, the conflict is detected due to partial predicate but the unique key column is same for both the events and the Delete is removing the index key
-			but the insert is not adding the index key so they can be processed in parallel
-	*/
-	log.Infof("conflict detected for table %s, index columns %v, between before value of cached-event1(vsn=%d, colVal=%s) and after value of incoming-event2(vsn=%d, colVal=%s)",
-		cachedEvent.TableNameTup.ForKey(), indexColumns, cachedEvent.Vsn, cachedEventBeforeVal, incomingEvent.Vsn, incomingEventAfterVal)
-	return true
-}
-
-func (c *ConflictDetectionCache) checkUniqueIndexBeforeBeforeConflict(cachedEvent *tgtdb.Event, incomingEvent *tgtdb.Event, index tgtdb.UniqueIndex) bool {
-	indexColumns := index.Columns
-	// Check conflict: cachedEvent.BeforeFields[index columns] == incomingEvent.BeforeFields[index columns]
-	if !uniqueIndexColumnsExistInBothFields(cachedEvent.BeforeFields, incomingEvent.BeforeFields, indexColumns) {
-		return false
-	}
-	if !uniqueIndexColumnValuesEqual(cachedEvent.BeforeFields, incomingEvent.BeforeFields, indexColumns, index.NullsNotDistinct) {
-		return false
-	}
-
-	//for logging purposes
-	cachedEventBeforeVal := formatUniqueIndexColumnValuesForLog(cachedEvent.BeforeFields, indexColumns)
-	incomingEventBeforeVal := formatUniqueIndexColumnValuesForLog(incomingEvent.BeforeFields, indexColumns)
-	/*
-		If two events are operating on same uk then it is a conflict due to partial predicate
-		handles UPDATE-UPDATE, DELETE-UPDATE
-
-		False positives can be detected in case of conflict detected due to partial predicate but the unique key column is actually changed
-		1. UPDATE-UPDATE:
-			UK - check_id where most_recent
-			1 10 f xyz
-			2 10 f
-			UPDATE 1 10 xyz -> abc
-			UPDATE 2 10 false->true
-			In this case, the conflict is detected due to partial predicate because the unique key column is same for both the events and the Update is neither removing nor adding the index key,
-			but the second update is adding the index key so they can be processed in parallel
-
-			UK - check_id where most_recent
-			1 10 f xyz
-			2 10 f def
-			UPDATE 1 10 xyz -> abc
-			UPDATE 2 10 def->ghi
-			In this case, the conflict is detected due to partial predicate because the unique key column is same for both the events and the Update is neither removing nor adding the index key,
-			but the second update is also neither removing nor adding the index key so they can be processed in parallel
-
-		2. DELETE-UPDATE:
-			UK - check_id where most_recent
-			1 10 f
-			2 10 f
-			DELETE 1
-			UPDATE 2 10 false->true
-			In this case, the conflict is detected due to partial predicate because the unique key column is same for both the events and the Delete is not removing the index key
-			but the update is adding the index key so they can be processed in parallel
-
-			UK - check_id where most_recent
-			1 10 f
-			2 10 t
-			DELETE 1
-			UPDATE 2 10 t->f
-			In this case, the conflict is detected due to partial predicate because the unique key column is same for both the events and the Delete is not removing the index key
-			but the update is removing the index key so they can be processed in parallel
-
-			UK - check_id where most_recent
-			1 10 f
-			2 10 t abx
-			DELETE 1
-			UPDATE 2 10 abx->ghy
-			In this case, the conflict is detected due to partial predicate because the unique key column is same for both the events and the Delete is not removing the index key
-			but the update is neither removing nor adding the index key so they can be processed in parallel
-
-
-	*/
-	log.Infof("conflict detected for table %s, index columns %v, between before value of cached-event1(vsn=%d, colVal=%s) and before value of incoming-event2(vsn=%d, colVal=%s)",
-		cachedEvent.TableNameTup.ForKey(), indexColumns, cachedEvent.Vsn, cachedEventBeforeVal, incomingEvent.Vsn, incomingEventBeforeVal)
-	return true
-}
-
-// uniqueKeyColumnValuesEqual reports whether two values of a unique-index column
-// should be treated as equal (i.e. conflicting) for conflict detection.
-//
-// Two non-NULL values conflict when they are equal. NULL handling depends on the
-// index's NULLS [NOT] DISTINCT property:
-//   - nullsNotDistinct == true (UNIQUE ... NULLS NOT DISTINCT): two NULLs are treated
-//     as equal and therefore conflict.
-//   - nullsNotDistinct == false (default NULLS DISTINCT): NULLs are all distinct and
-//     never conflict with each other.
-func uniqueKeyColumnValuesEqual(left, right *string, nullsNotDistinct bool) bool {
-	bothNil := left == nil && right == nil
-	bothNotNil := left != nil && right != nil
-	valuesEqual := bothNotNil && *left == *right
-	if nullsNotDistinct {
-		//NULLS NOT DISTINCT: two NULLs are equal and conflict.
-		return bothNil || valuesEqual
-	}
-	//Default NULLS DISTINCT: NULLs never conflict with each other.
-	return valuesEqual
-}
-
-func uniqueIndexColumnsExistInBothFields(leftFields, rightFields map[string]*string, indexColumns []string) bool {
-	for _, column := range indexColumns {
-		_, leftExists := leftFields[column]
-		_, rightExists := rightFields[column]
-		if !leftExists || !rightExists {
-			return false
-		}
-	}
-	return true
-}
-
-func uniqueIndexColumnValuesEqual(leftFields, rightFields map[string]*string, indexColumns []string, nullsNotDistinct bool) bool {
-	for _, column := range indexColumns {
-		if !uniqueKeyColumnValuesEqual(leftFields[column], rightFields[column], nullsNotDistinct) {
-			return false
-		}
-	}
-	return true
-}
-
 // formatUniqueIndexColumnValuesForLog renders the values of the given index columns
 // as "col1=val1, col2=val2".
 func formatUniqueIndexColumnValuesForLog(fields map[string]*string, indexColumns []string) string {
@@ -1028,26 +764,4 @@ func formatUniqueIndexColumnValuesForLog(fields map[string]*string, indexColumns
 		}
 	}
 	return logStr.String()
-}
-
-func (c *ConflictDetectionCache) eventsAreOfSameTable(event1 *tgtdb.Event, event2 *tgtdb.Event) bool {
-	return event1.TableNameTup.Equals(event2.TableNameTup)
-}
-
-func (c *ConflictDetectionCache) sameTableEventsHaveSamePK(event1 *tgtdb.Event, event2 *tgtdb.Event) bool {
-	event1KeyColumns := lo.Keys(event1.Key)
-	event2KeyColumns := lo.Keys(event2.Key)
-	if len(event1KeyColumns) != len(event2KeyColumns) {
-		return false
-	}
-	for key, value := range event1.Key {
-		value2, ok := event2.Key[key]
-		if !ok {
-			return false
-		}
-		if *value != *value2 {
-			return false
-		}
-	}
-	return true
 }
