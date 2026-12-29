@@ -14,15 +14,16 @@ The type is internal: it is not in the config templates or in the
 ## Step claiming
 
 A platform that launches Voyager sets `VOYAGER_OPERATION_ID` (and optionally
-`EXECUTOR_REF`). Each command then owns one `step_execution` row for its run.
+`EXECUTOR_REF` and `VOYAGER_REPLACES_OPERATION_IDS`). Each command then owns one `step_execution` row for its run.
 Full design: `design-specs/cp-step-claiming.md`.
 
-- **Voyager touches only its own row.** It never expires, closes or otherwise
-  modifies another process's row. Cancelling, expiring and rerunning a step
-  belong to the platform's controller.
-- **A claim is an insert, nothing more.** If the step already has a `running`
-  row, live or stale, the claim fails with "already running". The controller
-  resolves it.
+- **Voyager touches another process's row only at a claim.** It closes a row
+  left `running` at the step it is claiming when the row is this operation's
+  and its heartbeat is over 2 minutes old, or belongs to an operation listed in
+  `VOYAGER_REPLACES_OPERATION_IDS`. Cancelling and rerunning a step belong to
+  the platform's controller.
+- **The insert is the claim.** Any other `running` row makes it fail with
+  "already running", and the closes roll back with it.
 - **The row stays open for the whole command.** It is closed once, at command
   end: `succeeded` from `PersistentPostRun`, `failed` with the error from the
   exit handler. Phase done events never close it.
@@ -34,8 +35,8 @@ Full design: `design-specs/cp-step-claiming.md`.
   unstamped row.
 - **The heartbeat signals liveness only.** It runs every 10 s. A failed
   heartbeat is logged and retried and never stops the command. A heartbeat
-  that updates 0 rows means the controller closed the row (a cancel), and the
-  command stops.
+  that updates 0 rows means the controller (a cancel) or a later claim closed
+  the row, and the command stops.
 - **Fencing is the controller's job.** A process cut off from the control
   plane keeps running, so before rerunning a step whose row is still `running`
   the controller must stop the old process (for example, delete its Job).
@@ -70,10 +71,10 @@ Full design: `design-specs/cp-step-claiming.md`.
 - **Step claiming: a done event dropped before the publisher is lost.** A
   non-string assessment report or a marshal failure drops it before it is
   sent, so the step closes `succeeded` with no done entry.
-- **Step claiming: a killed process leaves its row `running`.** Nothing in
-  Voyager closes it, so a rerun fails with "already running" until the
-  controller closes it. Exit paths that bypass `atexit` (`os.Exit` in a
-  signal-free goroutine) are the same.
+- **Step claiming: a killed process leaves its row `running`** until a later
+  claim of the step closes it. A restart of the same operation within 2 minutes
+  still fails with "already running". Exit paths that bypass `atexit`
+  (`os.Exit` in a signal-free goroutine) are the same.
 - **Step claiming: a failed done-event write exits 0.** The step execution is
   closed `failed`, but the command's exit status is unchanged, since the
   write is async.

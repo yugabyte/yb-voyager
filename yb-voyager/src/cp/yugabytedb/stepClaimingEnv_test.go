@@ -26,12 +26,13 @@ import (
 )
 
 func TestReadStepClaimingEnv(t *testing.T) {
-	operationID := uuid.New()
+	operationID, replaced1, replaced2 := uuid.New(), uuid.New(), uuid.New()
 	for _, tc := range []struct {
 		name        string
 		operationID string
 		joinID      string
 		executorRef string
+		replacedIDs string
 		expected    stepClaimingEnv
 		expectedErr string
 	}{
@@ -42,6 +43,12 @@ func TestReadStepClaimingEnv(t *testing.T) {
 			expected: stepClaimingEnv{mode: stepClaimingClaim, operationID: operationID, executorRef: ptr(`{"a":1}`)}},
 		{name: "step execution id joins", joinID: "42",
 			expected: stepClaimingEnv{mode: stepClaimingJoin, joinID: 42}},
+		{name: "replaced operations", operationID: operationID.String(), replacedIDs: replaced1.String() + ", " + replaced2.String(),
+			expected: stepClaimingEnv{mode: stepClaimingClaim, operationID: operationID, replacedOperationIDs: []uuid.UUID{replaced1, replaced2}}},
+		{name: "a replaced operation is not a uuid", operationID: operationID.String(), replacedIDs: replaced1.String() + ",nope", expectedErr: `"nope" is not a uuid`},
+		{name: "replaced operations end in a comma", operationID: operationID.String(), replacedIDs: replaced1.String() + ",", expectedErr: `"" is not a uuid`},
+		{name: "this operation replaces itself", operationID: operationID.String(), replacedIDs: operationID.String(), expectedErr: "contains this operation"},
+		{name: "replaced operations without an operation", replacedIDs: replaced1.String(), expectedErr: OPERATION_ID_ENV_VAR + " is not"},
 		{name: "both set", operationID: operationID.String(), joinID: "42", expectedErr: "must not both be set"},
 		{name: "zero join id", joinID: "0", expectedErr: STEP_EXECUTION_ID_ENV_VAR},
 		{name: "negative join id", joinID: "-3", expectedErr: STEP_EXECUTION_ID_ENV_VAR},
@@ -53,6 +60,7 @@ func TestReadStepClaimingEnv(t *testing.T) {
 			t.Setenv(OPERATION_ID_ENV_VAR, tc.operationID)
 			t.Setenv(STEP_EXECUTION_ID_ENV_VAR, tc.joinID)
 			t.Setenv(EXECUTOR_REF_ENV_VAR, tc.executorRef)
+			t.Setenv(REPLACED_OPERATION_IDS_ENV_VAR, tc.replacedIDs)
 			actual, err := readStepClaimingEnv()
 			if tc.expectedErr != "" {
 				assert.ErrorContains(t, err, tc.expectedErr)
@@ -74,11 +82,11 @@ func TestChildProcessEnv(t *testing.T) {
 		id       *int64
 		expected []string
 	}{
-		{name: "strips both and adds the id",
-			environ:  []string{"A=1", "VOYAGER_OPERATION_ID=x", "VOYAGER_STEP_EXECUTION_ID=3", "B=2"},
+		{name: "strips them and adds the id",
+			environ:  []string{"A=1", "VOYAGER_OPERATION_ID=x", "VOYAGER_REPLACES_OPERATION_IDS=y", "VOYAGER_STEP_EXECUTION_ID=3", "B=2"},
 			id:       &id,
 			expected: []string{"A=1", "B=2", "VOYAGER_STEP_EXECUTION_ID=7"}},
-		{name: "strips both without an id",
+		{name: "strips them without an id",
 			environ:  []string{"VOYAGER_OPERATION_ID=x", "A=1", "VOYAGER_STEP_EXECUTION_ID=3"},
 			expected: []string{"A=1"}},
 		{name: "leaves similarly named vars",

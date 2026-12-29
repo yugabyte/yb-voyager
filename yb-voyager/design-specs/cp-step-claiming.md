@@ -19,7 +19,8 @@
 - **Operation**: a row in `voyager_core.operation`, identified by the uuid in `VOYAGER_OPERATION_ID`.
 - **Planned step**: a row in `voyager_core.operation_step` (`operation_id`, `step`). The platform writes it before launching the Job. It says "this operation expects this step to run".
 - **Attempt**: a row in `voyager_core.step_execution` for one run of one step. Status is `running`, `succeeded`, `failed` or `stopped`.
-- **Lease**: an attempt is alive while its `last_heartbeat_at` is newer than 2 minutes. Voyager only reports it; the platform's controller acts on it.
+- **Lease**: an attempt is alive while its `last_heartbeat_at` is newer than 2 minutes. After that it is **stale**.
+- **Replaced operation**: an earlier operation of the same migration that has ended, named in `VOYAGER_REPLACES_OPERATION_IDS`.
 - **Claim**: inserting a `running` attempt.
 
 **Non-goals**
@@ -27,8 +28,7 @@
 - Voyager never creates or alters these tables. The platform owns the DDL (as for the existing three tables).
 - No change to command behaviour or output when step claiming is off.
 - `stopped` is written by the platform, not by Voyager.
-- Voyager never modifies another process's attempt. Expiring, cancelling and rerunning a step belong to the platform's controller.
-- Only the happy path is handled in Voyager: a stale attempt blocks a claim until the controller closes it.
+- Voyager modifies another process's attempt only at a claim, in the two cases of section 5.1. Cancelling and rerunning a step belong to the platform's controller.
 - Fall-back, fall-forward and iterations are not supported under `VOYAGER_OPERATION_ID`. At cutover their `export data` and `import data` hand off with `syscall.Exec`, which runs no exit handler, so the step execution stays `running`. They need their own claiming design. Live migration without them is supported: every command exits normally and closes its step execution.
 
 ## 2. When it is active
@@ -52,6 +52,7 @@
 
 - `VOYAGER_OPERATION_ID`: required to activate. Must parse as a uuid, else `Init` fails.
 - `VOYAGER_STEP_EXECUTION_ID`: internal, set only by Voyager for its own child process. Not part of the platform contract, and not forwarded into docker. Must parse as a positive integer, else `Init` fails.
+- `VOYAGER_REPLACES_OPERATION_IDS`: optional, a comma-separated list of operation uuids (section 5.1). `Init` fails if an entry is not a uuid, if the list contains `VOYAGER_OPERATION_ID`, or if `VOYAGER_OPERATION_ID` is not set. Removed from every child process, like `VOYAGER_OPERATION_ID`.
 - `EXECUTOR_REF`: optional. If set it must parse as a JSON object, else `Init` fails. Stored as-is in `step_execution.executor_ref`. If unset the column is NULL.
 
 ## 3. Data model (owned by the platform)
@@ -111,17 +112,34 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 - One transaction:
   1. Find the planned step: `operation_step` joined to `operation` where `operation_id = $op AND step = $step`.
   2. If there is none, or `operation.migration_id` differs from this migration's UUID: fail the command with a clear error. No attempt row is written.
-  3. Insert a `running` attempt `(migration_id, operation_step_id, step, executor_ref)` and take its `id`.
-- If the insert hits `one_running_per_step`, the step already has a `running` attempt, live or stale: fail fast with a "step already running" error. Voyager does not touch that attempt; the controller closes it before a rerun.
-- A claim failure fails the command through the normal error path before it does any work.
+  3. Close the attempts at this step that a killed process left `running` (section 5.1).
+  4. Insert a `running` attempt `(migration_id, operation_step_id, step, executor_ref)` and take its `id`.
+- If the insert hits `one_running_per_step`, the step still has a `running` attempt that section 5.1 does not cover: fail fast with a "step already running" error and leave that attempt as it is.
+- A claim failure fails the command through the normal error path before it does any work, and closes nothing: the closes are in the same transaction.
+
+### 5.1 Attempts left running by a killed process
+
+A killed process (SIGKILL, out of memory, node loss) cannot close its attempt, and `one_running_per_step` then refuses every later claim of that step. The next claim closes it in two cases:
+
+| The `running` attempt belongs to | When | Closed if | `reason` |
+|---|---|---|---|
+| this operation | the platform restarted the command | its heartbeat is stale | `lease_expired` |
+| a replaced operation | the platform started a new operation to redo or continue it | always | `operation_replaced` |
+
+- Both close as `failed`, with an `error_message` saying the attempt was left running, and `finished_at = now()`.
+- Only attempts at the step being claimed are closed, and only this migration's.
+- **This operation needs the stale check** because Voyager cannot tell a killed process from a second live copy. A restart inside the 2 minutes is refused, and the platform's next restart gets in. Voyager does not wait.
+- **A replaced operation does not**, because the platform vouches for it: it lists an operation only after stopping everything that ran it. The list holds every earlier operation that may still have a `running` attempt, not only the latest, since an operation can fail before it claims anything.
+- Two claims racing to close the same attempt: one inserts, the other fails.
+- A process that was only cut off, not killed, finds its attempt closed at its next successful heartbeat and stops (section 6).
 
 ## 6. Heartbeat
 
 - A goroutine runs `UPDATE step_execution SET last_heartbeat_at = now() WHERE id = $id AND status = 'running'` every 10 s.
 - The heartbeat reports liveness; it never decides on its own to stop the command.
-- 0 rows updated means the controller closed the attempt (a cancel): stop the command.
+- 0 rows updated means the attempt was closed by the controller (a cancel) or by a later claim (section 5.1): stop the command.
 - Each heartbeat `UPDATE` has a 10 s timeout. A failed heartbeat is logged and retried on the next tick; the command keeps running however long the control plane is unreachable.
-- Fencing is the controller's job: a process cut off from the control plane keeps running, so before rerunning a step whose attempt is still `running` the controller must stop the old process (for example, delete its Job) and then close the attempt.
+- Fencing is the controller's job: a process cut off from the control plane keeps running, so before rerunning a step whose attempt is still `running` the controller must stop the old process (for example, delete its Job).
 - "Stop the command" is `utils.ErrExit` with a clear message, so the existing exit path (child cleanup, exit handler) runs. The goroutine itself never panics.
 - The goroutine ends when the attempt closes.
 - Heartbeats use their own connection pool, so they are not queued behind event writes.
@@ -168,11 +186,13 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
 | Case | Result |
 |---|---|
 | Planned step missing, or operation belongs to another migration | Command fails before work, no attempt row |
-| Running attempt exists, live or stale | Command fails before work ("step already running"); the attempt is left as it is |
+| Stale running attempt of this operation | Closed `failed` (`lease_expired`), and the claim goes ahead |
+| Running attempt of a replaced operation | Closed `failed` (`operation_replaced`), and the claim goes ahead |
+| Any other running attempt | Command fails before work ("step already running"); the attempt is left as it is |
 | Control plane DB unreachable at claim | Command fails before work |
 | Heartbeat failing | Logged and retried; the command keeps running |
 | Attempt closed under us (controller cancel) | Command stops with an error exit |
-| Process killed (SIGKILL, node loss) | No close. The attempt stays `running` (its lease reads expired) until the controller closes it |
+| Process killed (SIGKILL, node loss) | No close. The attempt stays `running` (its lease reads expired) until a later claim closes it (section 5.1) |
 | Command exits with error | Attempt closed `failed` with the error text |
 | Done event write fails or is dropped on a full queue (command otherwise succeeds) | Attempt closed `failed` with "recording the step's completion in the control plane failed: ..." |
 | `migration_state`/`metadata`/`table_data_progress` write with claiming on and no attempt held | The write returns an error; no row is written |
@@ -185,7 +205,11 @@ Fixed in Voyager. Keyed by command (and role where a command has several):
   - a write with claiming on and no attempt held fails and writes no row;
   - an attempt closed by the controller is reported by the heartbeat (`onLost`);
   - failure closes `failed` with the error;
-  - a running attempt, fresh or stale, makes a second claim fail and is left unchanged;
+  - this operation: a stale attempt is closed and the step claimed; a fresh one makes the claim fail and is left unchanged;
+  - a replaced operation: its attempt is closed and the step claimed, however fresh; its attempts at other steps are left unchanged;
+  - an earlier operation that is not listed: its attempt makes the claim fail and is left unchanged, even when stale;
+  - a claim that fails closes nothing;
+  - of two claims racing for a stale attempt, exactly one succeeds;
   - failing heartbeats do not stop the command;
   - a missing planned step, or a foreign operation, fails fast and writes nothing;
   - env var unset: no new queries, no rows;

@@ -69,6 +69,7 @@ done
 # JSON would otherwise be broken by the unquoted ${dockerCmd} word splitting below.
 passthrough_variables=("YUGABYTEDB_CONTROL_PLANE_DB_CONN_STRING"
 "VOYAGER_OPERATION_ID"
+"VOYAGER_REPLACES_OPERATION_IDS"
 "EXECUTOR_REF")
 
 for var_name in "${passthrough_variables[@]}"; do

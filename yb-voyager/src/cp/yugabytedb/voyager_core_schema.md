@@ -288,8 +288,11 @@ What Voyager does with them:
 - Inserts a `running` `step_execution` row when a command starts (the claim),
   heartbeats `last_heartbeat_at` every 10 s, and closes the row.
   `executor_ref` is the `EXECUTOR_REF` env var, as-is.
-- Never modifies another process's row. If the step already has a `running`
-  row, live or stale, the claim fails; the platform closes that row.
+- Before the claim, closes a row a killed process left `running` at the same
+  step, as `failed` with an `error_message`: this operation's when its heartbeat
+  is over 2 minutes old (`reason` `lease_expired`), and any of an operation in
+  `VOYAGER_REPLACES_OPERATION_IDS` (`reason` `operation_replaced`). Any other
+  `running` row makes the claim fail.
 - Close: `succeeded`, or `failed` with `error_message`. `stopped` is never
   written by Voyager.
 - A child process joined to its parent's step execution (internal
