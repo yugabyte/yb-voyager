@@ -1554,7 +1554,7 @@ func TestGetTablesHavingExpressionIndexes(t *testing.T) {
 		"test_expression_indexes.table_partitioned_l1", "public", YUGABYTEDB).AsQualifiedCatalogName())
 	assert.Equal(t, expectedLeavesOnlyMap, leavesOnlyMap)
 
-	tableTuplesHavingExpressionIndexes, err := yb.GetTablesHavingExpressionUniqueIndexes(tableTuplesList, true)
+	tableTuplesHavingExpressionIndexes, err := yb.GetTablesHavingExpressionUniqueOrExclusionIndexes(tableTuplesList, true)
 	require.NoError(t, err)
 	assert.Equal(t, 10, len(tableTuplesHavingExpressionIndexes))
 	expectedTableTuplesHavingExpressionIndexes := []sqlname.NameTuple{

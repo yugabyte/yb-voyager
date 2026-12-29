@@ -60,7 +60,7 @@ func prepareCdcPartitionKey(tableNames []sqlname.NameTuple, tableToUniqueIndexes
 		// On resume the per-table strategy map is already persisted. Rather than trusting
 		// a raw string comparison of the flags (done for the global key in
 		// validateCdcPartitionKeyFlags), re-resolve the effective per-table strategy from
-		// the current flags — reusing the expression-UK and generated-stored-column tables
+		// the current flags — reusing the expression-UK/exclusion and generated-stored-column tables
 		// captured on the first run so no target-DB re-query is needed — and reject if it
 		// differs from what was persisted. This catches semantically-different overrides
 		// that a plain string compare would miss (ordering, spelling/quoting, whitespace).
@@ -127,7 +127,7 @@ TODO: handle upgrade scenario for PG/Oracle pk->table change
 func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
 	tablePartitionKeyMap := utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 
-	if shouldForceTablePartitioning(importerRole, sourceDBType, tconf.TargetDBType) {
+	if shouldForceTablePartitioning(importerRole, sourceDBType) {
 		//TODO: remove this and just handle this in auto resolveEffectiveCdcPartitionKeys
 		for _, t := range tableNames {
 			tablePartitionKeyMap.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
@@ -166,7 +166,7 @@ func getCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple) (*utils.
 	return tablePartitionKeyMap, nil
 }
 
-func shouldForceTablePartitioning(importerRole string, sourceDBType string, targetDBType string) bool {
+func shouldForceTablePartitioning(importerRole string, sourceDBType string) bool {
 	if importerRole != TARGET_DB_IMPORTER_ROLE {
 		//For PG/ORacle source/source-replica, using partitioning by table since there won't be any huge difference in
 		// performance between the two strategies for single node databases like PG/Oracle
@@ -186,9 +186,8 @@ func resolveEffectiveCdcPartitionKeys(
 	tableNames []sqlname.NameTuple,
 	globalKey string,
 	overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride],
-	exprUKSet *utils.StructMap[sqlname.NameTuple, bool],
+	exprUKOrExclusionSet *utils.StructMap[sqlname.NameTuple, bool],
 	generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn],
-	targetDBType string,
 	excludeColumnList *utils.StructMap[sqlname.NameTuple, []string],
 	tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex],
 ) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
@@ -196,8 +195,8 @@ func resolveEffectiveCdcPartitionKeys(
 	if overrides == nil {
 		overrides = utils.NewStructMap[sqlname.NameTuple, cdcPartitionKeyOverride]()
 	}
-	if exprUKSet == nil {
-		exprUKSet = utils.NewStructMap[sqlname.NameTuple, bool]()
+	if exprUKOrExclusionSet == nil {
+		exprUKOrExclusionSet = utils.NewStructMap[sqlname.NameTuple, bool]()
 	}
 	if generatedStoredCols == nil {
 		generatedStoredCols = utils.NewStructMap[sqlname.NameTuple, []GeneratedStoredColumn]()
@@ -211,13 +210,13 @@ func resolveEffectiveCdcPartitionKeys(
 
 	switch globalKey {
 	case "auto":
-		if shouldForceTablePartitioning(importerRole, sourceDBType, targetDBType) {
+		if shouldForceTablePartitioning(importerRole, sourceDBType) {
 			for _, t := range tableNames {
 				result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
 			}
 		} else {
 			for _, t := range tableNames {
-				if ok, _ := shouldForceTablePartitioningForTable(t, exprUKSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes); ok {
+				if ok, _ := shouldForceTablePartitioningForTable(t, exprUKOrExclusionSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes); ok {
 					result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_TABLE})
 				} else {
 					result.Put(t, cdcPartitionKeyOverride{Strategy: PARTITION_BY_PK})
@@ -304,7 +303,7 @@ func resolveCdcPartitionKeyOverrides(rawOverrides map[string]cdcPartitionKeyOver
 }
 
 func needsNonTablePartitionKeyChecks(cdcPartitionKey string, overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride]) (bool, error) {
-	// Collect expression-UK / generated-stored-column tables whenever we need them for
+	// Collect expression-UK/exclusion / generated-stored-column tables whenever we need them for
 	// auto resolution or pk/custom validation.
 	if cdcPartitionKey != PARTITION_BY_TABLE {
 		return true, nil
@@ -325,9 +324,9 @@ func needsNonTablePartitionKeyChecks(cdcPartitionKey string, overrides *utils.St
 
 // shouldForceTablePartitioningForTable returns whether the table must use PARTITION_BY_TABLE and,
 // if so, the reason, worded to follow "because" in an error message.
-func shouldForceTablePartitioningForTable(table sqlname.NameTuple, exprUKSet *utils.StructMap[sqlname.NameTuple, bool], generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn], excludeColumnList *utils.StructMap[sqlname.NameTuple, []string], tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) (bool, string) {
-	if _, ok := exprUKSet.Get(table); ok {
-		return true, "it has an expression-based unique index"
+func shouldForceTablePartitioningForTable(table sqlname.NameTuple, exprUKOrExclusionSet *utils.StructMap[sqlname.NameTuple, bool], generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn], excludeColumnList *utils.StructMap[sqlname.NameTuple, []string], tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) (bool, string) {
+	if _, ok := exprUKOrExclusionSet.Get(table); ok {
+		return true, "it has an expression-based unique index or an exclusion constraint"
 	}
 	if tableHasUniqueIndexOnGenerated(generatedStoredCols, table) {
 		return true, "it has a unique index on a stored generated column"
@@ -367,7 +366,7 @@ func uniqueIndexesWithExcludedColumns(table sqlname.NameTuple, excludeColumnList
 // computeAndPersistCdcPartitioningStrategyPerTable resolves global + overrides + the
 // table-partitioning rules in shouldForceTablePartitioningForTable and writes TableToCDCPartitionKey to metaDB.
 func computeAndPersistCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple, importDataStatus *metadb.ImportDataStatusRecord, tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) (*utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], error) {
-	tableToPartitionKeyOverrideMap, exprUKKeysForStorage, err := computeCdcPartitioningStrategyPerTable(tableNames, true, importDataStatus, tableToUniqueIndexes)
+	tableToPartitionKeyOverrideMap, exprUKOrExclusionKeysForStorage, err := computeCdcPartitioningStrategyPerTable(tableNames, true, importDataStatus, tableToUniqueIndexes)
 	if err != nil {
 		return nil, fmt.Errorf("error computing cdc partitioning strategy per table: %w", err)
 	}
@@ -384,7 +383,7 @@ func computeAndPersistCdcPartitioningStrategyPerTable(tableNames []sqlname.NameT
 
 	err = metaDB.UpdateImportDataStatusRecord(func(obj *metadb.ImportDataStatusRecord) {
 		obj.TableToCDCPartitionKey = metadbMap
-		obj.CdcExpressionUniqueIndexTables = exprUKKeysForStorage
+		obj.CdcExpressionUniqueIndexTables = exprUKOrExclusionKeysForStorage
 	})
 	if err != nil {
 		return nil, fmt.Errorf("error updating cdc partition key in metadb: %w", err)
@@ -408,7 +407,7 @@ func computeCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple, isFi
 		return nil, nil, err
 	}
 
-	exprUKSet, err := getExpressionUniqueIndexTablesIfRequired(tableNames, overrides, cdcPartitionKey, isFirstRun, importDataStatus)
+	exprUKOrExclusionSet, err := getExpressionUniqueOrExclusionIndexTablesIfRequired(tableNames, overrides, cdcPartitionKey, isFirstRun, importDataStatus)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -418,20 +417,20 @@ func computeCdcPartitioningStrategyPerTable(tableNames []sqlname.NameTuple, isFi
 	if err != nil {
 		return nil, nil, err
 	}
-	tableToPartitionKeyOverrideMap, err := resolveEffectiveCdcPartitionKeys(tableNames, cdcPartitionKey, overrides, exprUKSet, generatedStoredCols, tconf.TargetDBType, excludeColumnList, tableToUniqueIndexes)
+	tableToPartitionKeyOverrideMap, err := resolveEffectiveCdcPartitionKeys(tableNames, cdcPartitionKey, overrides, exprUKOrExclusionSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes)
 
 	if err != nil {
 		return nil, nil, err
 	}
 
-	err = validateAndFinalizeCDCPartitionKeysPerTable(tableToPartitionKeyOverrideMap, tableNames, exprUKSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes)
+	err = validateAndFinalizeCDCPartitionKeysPerTable(tableToPartitionKeyOverrideMap, tableNames, exprUKOrExclusionSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes)
 	if err != nil {
 		return nil, nil, err
 	}
 
-	exprUKKeysForStorage := make([]string, 0, len(exprUKSet.Keys()))
-	exprUKKeysForStorage = append(exprUKKeysForStorage, exprUKSet.Keys()...)
-	return tableToPartitionKeyOverrideMap, exprUKKeysForStorage, nil
+	exprUKOrExclusionKeysForStorage := make([]string, 0, len(exprUKOrExclusionSet.Keys()))
+	exprUKOrExclusionKeysForStorage = append(exprUKOrExclusionKeysForStorage, exprUKOrExclusionSet.Keys()...)
+	return tableToPartitionKeyOverrideMap, exprUKOrExclusionKeysForStorage, nil
 }
 
 func getExportExcludeColumnList() (*utils.StructMap[sqlname.NameTuple, []string], error) {
@@ -453,25 +452,25 @@ func getExportExcludeColumnList() (*utils.StructMap[sqlname.NameTuple, []string]
 	return excludeColumnList, nil
 }
 
-func getExpressionUniqueIndexTablesIfRequired(tableNames []sqlname.NameTuple, overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], cdcPartitionKey string, isFirstRun bool, importDataStatus *metadb.ImportDataStatusRecord) (*utils.StructMap[sqlname.NameTuple, bool], error) {
-	// Always return a non-nil map: callers call exprUKSet.Keys()/pass it to
+func getExpressionUniqueOrExclusionIndexTablesIfRequired(tableNames []sqlname.NameTuple, overrides *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], cdcPartitionKey string, isFirstRun bool, importDataStatus *metadb.ImportDataStatusRecord) (*utils.StructMap[sqlname.NameTuple, bool], error) {
+	// Always return a non-nil map: callers call exprUKOrExclusionSet.Keys()/pass it to
 	// resolveEffectiveCdcPartitionKeys, and a nil *StructMap panics on Keys().
-	exprUKSet := utils.NewStructMap[sqlname.NameTuple, bool]()
+	exprUKOrExclusionSet := utils.NewStructMap[sqlname.NameTuple, bool]()
 
 	needsExprUKCheck, err := needsNonTablePartitionKeyChecks(cdcPartitionKey, overrides)
 	if err != nil {
 		return nil, err
 	}
 	if !needsExprUKCheck {
-		return exprUKSet, nil
+		return exprUKOrExclusionSet, nil
 	}
 
-	var expressionUniqueIndexTables []sqlname.NameTuple
+	var expressionUniqueOrExclusionTables []sqlname.NameTuple
 	if isFirstRun {
-		// First run: query the target DB for the authoritative set of expression-UK tables.
-		expressionUniqueIndexTables, err = getExpressionUniqueIndexTables(tableNames)
+		// First run: query the target DB for the authoritative set of expression-UK/exclusion tables.
+		expressionUniqueOrExclusionTables, err = getExpressionUniqueOrExclusionIndexTables(tableNames)
 		if err != nil {
-			return nil, fmt.Errorf("error getting expression unique index tables: %w", err)
+			return nil, fmt.Errorf("error getting expression unique or exclusion index tables: %w", err)
 		}
 	} else {
 		// Resume: reuse the set captured on the first run (persisted in metaDB) so we do not
@@ -480,21 +479,21 @@ func getExpressionUniqueIndexTablesIfRequired(tableNames []sqlname.NameTuple, ov
 			return nil, goerrors.Errorf("import data status record not found")
 		}
 		if importDataStatus.CdcExpressionUniqueIndexTables == nil {
-			return nil, goerrors.Errorf("cdc expression unique index tables not found in import data status record")
+			return nil, goerrors.Errorf("cdc expression unique or exclusion index tables not found in import data status record")
 		}
 		for _, key := range importDataStatus.CdcExpressionUniqueIndexTables {
 			tuple, err := namereg.NameReg.LookupTableName(key)
 			if err != nil {
-				return nil, fmt.Errorf("error looking up expression-unique-index table %q: %w", key, err)
+				return nil, fmt.Errorf("error looking up expression-unique-or-exclusion-index table %q: %w", key, err)
 			}
-			expressionUniqueIndexTables = append(expressionUniqueIndexTables, tuple)
+			expressionUniqueOrExclusionTables = append(expressionUniqueOrExclusionTables, tuple)
 		}
 	}
 
-	for _, t := range expressionUniqueIndexTables {
-		exprUKSet.Put(t, true)
+	for _, t := range expressionUniqueOrExclusionTables {
+		exprUKOrExclusionSet.Put(t, true)
 	}
-	return exprUKSet, nil
+	return exprUKOrExclusionSet, nil
 }
 
 // getGeneratedStoredColumnsIfRequired resolves the per-table STORED generated columns needed
@@ -514,7 +513,7 @@ func getGeneratedStoredColumnsIfRequired(tableNames []sqlname.NameTuple, overrid
 
 // validateCdcPartitioningStrategyUnchanged re-resolves the effective per-table CDC
 // partitioning strategy from the current flags and fails if it differs from the map
-// persisted on the first run. It reuses the expression-UK and generated-stored-column
+// persisted on the first run. It reuses the expression-UK/exclusion and generated-stored-column
 // tables captured on the first run (treating a missing generated-stored set as empty for
 // older records) so resume never silently applies a changed cdc-partition-key /
 // cdc-partition-key-overrides.
@@ -603,17 +602,17 @@ func diffCdcPartitioningStrategy(
 	return nil
 }
 
-func getExpressionUniqueIndexTables(tableNames []sqlname.NameTuple) ([]sqlname.NameTuple, error) {
+func getExpressionUniqueOrExclusionIndexTables(tableNames []sqlname.NameTuple) ([]sqlname.NameTuple, error) {
 	if importerRole != TARGET_DB_IMPORTER_ROLE {
 		return nil, nil
 	}
 	//returns a list of catalog table names, in case partitions it return catalog leaf partitions names and root table names
-	expressionUniqueIndexTables, err := tdb.GetTablesHavingExpressionUniqueIndexes(tableNames, true)
+	expressionUniqueOrExclusionTables, err := tdb.GetTablesHavingExpressionUniqueOrExclusionIndexes(tableNames, true)
 	if err != nil {
-		return nil, fmt.Errorf("error getting tables having expression or normal unique indexes: %w", err)
+		return nil, fmt.Errorf("error getting tables having expression unique indexes or exclusion constraints: %w", err)
 	}
 
-	return expressionUniqueIndexTables, nil
+	return expressionUniqueOrExclusionTables, nil
 }
 
 // getGeneratedStoredColumnsHybrid resolves per-table STORED generated columns for the CDC
@@ -713,7 +712,7 @@ type GeneratedStoredColumn struct {
 // (Primary-key existence for custom-key tables is validated separately in
 // validatePrimaryKeysForConflictDetection, which fetches the PK columns for the whole import
 // table list once in importData.)
-func validateAndFinalizeCDCPartitionKeysPerTable(tableToPartitionKeyOverrideMap *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], tableNames []sqlname.NameTuple, exprUKSet *utils.StructMap[sqlname.NameTuple, bool], generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn], excludeColumnList *utils.StructMap[sqlname.NameTuple, []string], tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) error {
+func validateAndFinalizeCDCPartitionKeysPerTable(tableToPartitionKeyOverrideMap *utils.StructMap[sqlname.NameTuple, cdcPartitionKeyOverride], tableNames []sqlname.NameTuple, exprUKOrExclusionSet *utils.StructMap[sqlname.NameTuple, bool], generatedStoredCols *utils.StructMap[sqlname.NameTuple, []GeneratedStoredColumn], excludeColumnList *utils.StructMap[sqlname.NameTuple, []string], tableToUniqueIndexes *utils.StructMap[sqlname.NameTuple, []tgtdb.UniqueIndex]) error {
 	var customTables []sqlname.NameTuple
 	err := tableToPartitionKeyOverrideMap.IterKV(func(t sqlname.NameTuple, override cdcPartitionKeyOverride) (bool, error) {
 		if override.Strategy == PARTITION_BY_CUSTOM {
@@ -754,7 +753,7 @@ func validateAndFinalizeCDCPartitionKeysPerTable(tableToPartitionKeyOverrideMap 
 			continue
 		}
 
-		if ok, reason := shouldForceTablePartitioningForTable(t, exprUKSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes); ok {
+		if ok, reason := shouldForceTablePartitioningForTable(t, exprUKOrExclusionSet, generatedStoredCols, excludeColumnList, tableToUniqueIndexes); ok {
 			return goerrors.Errorf("cdc-partition-key %s is not allowed for table %s because %s; use table (via --cdc-partition-key or --cdc-partition-key-overrides)", override.Strategy, t.ForOutput(), reason)
 		}
 		if override.Strategy == PARTITION_BY_CUSTOM {

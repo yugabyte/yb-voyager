@@ -500,19 +500,6 @@ func readExcludedColumns(t *testing.T, lm *LiveMigrationTest, iteration int) (fr
 	return fromSource, fromTarget
 }
 
-// cdcStrategiesByTable returns the persisted per-table CDC partitioning strategy, keyed as stored.
-func cdcStrategiesByTable(t *testing.T, lm *LiveMigrationTest) map[string]string {
-	t.Helper()
-	require.NoError(t, lm.InitMetaDB(), "failed to initialize meta db")
-	importDataStatus, err := lm.GetMetaDB().GetImportDataStatusRecord()
-	require.NoError(t, err, "failed to get import data status record")
-	strategies := map[string]string{}
-	for table, partitionKey := range importDataStatus.TableToCDCPartitionKey {
-		strategies[table] = partitionKey.Strategy
-	}
-	return strategies
-}
-
 // validateColumnsConsistency compares only the given columns of table between source and target.
 // Excluded columns differ by design: rows inserted during streaming get NULL in them on the target.
 func validateColumnsConsistency(lm *LiveMigrationTest, table string, columns string) error {

@@ -525,7 +525,7 @@ Note that for the cases where a table doesn't have a primary key, this may lead 
 
 	cmd.Flags().StringVar(&cdcPartitionKey, "cdc-partition-key", "auto",
 		`Global strategy for how CDC events are hashed across parallel channels. Supported values: auto, pk, table.
-		auto: Automatically pick pk or table per table (expression unique-index tables use table).
+		auto: Automatically pick pk or table per table (tables with an expression unique index or an exclusion constraint use table).
 		pk: Partition CDC events by primary key.
 		table: Partition CDC events by table (all events for a table share one channel).`)
 
