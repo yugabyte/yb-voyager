@@ -40,6 +40,7 @@ import (
 // OPERATION_ID_ENV_VAR turns step claiming on. EXECUTOR_REF_ENV_VAR is an
 // optional JSON object stored as-is on the step execution.
 const OPERATION_ID_ENV_VAR = controlPlane.OPERATION_ID_ENV_VAR
+const REPLACED_OPERATION_IDS_ENV_VAR = controlPlane.REPLACED_OPERATION_IDS_ENV_VAR
 const EXECUTOR_REF_ENV_VAR = "EXECUTOR_REF"
 const STEP_EXECUTION_ID_ENV_VAR = controlPlane.STEP_EXECUTION_ID_ENV_VAR
 
@@ -56,6 +57,8 @@ type stepClaimingEnv struct {
 	operationID uuid.UUID
 	joinID      int64
 	executorRef *string
+
+	replacedOperationIDs []uuid.UUID
 }
 
 const OPERATION_TABLE = "operation"
@@ -70,6 +73,7 @@ const STEP_EXECUTION_ID_COLUMN = "step_execution_id"
 
 const (
 	defaultHeartbeatInterval  = 10 * time.Second
+	stepExecutionLease        = 2 * time.Minute
 	stepExecutionCloseTimeout = 10 * time.Second
 	// The close records the step's outcome, so a brief blip is retried, within a
 	// budget that stays short of a pod's default 30 s termination grace period.
@@ -78,6 +82,11 @@ const (
 	stepExecutionCloseRetryDelay     = time.Second
 	uniqueViolationSQLState          = "23505"
 	oneRunningPerStepConstraint      = "one_running_per_step"
+)
+
+const (
+	STEP_EXECUTION_REASON_LEASE_EXPIRED      = "lease_expired"
+	STEP_EXECUTION_REASON_OPERATION_REPLACED = "operation_replaced"
 )
 
 type stepExecution struct {
@@ -117,8 +126,12 @@ func (a *stepExecution) stopHeartbeatLocked() {
 func readStepClaimingEnv() (stepClaimingEnv, error) {
 	rawOperationID := os.Getenv(OPERATION_ID_ENV_VAR)
 	rawJoinID := os.Getenv(STEP_EXECUTION_ID_ENV_VAR)
+	rawReplacedOperationIDs := os.Getenv(REPLACED_OPERATION_IDS_ENV_VAR)
 	if rawOperationID != "" && rawJoinID != "" {
 		return stepClaimingEnv{}, goerrors.Errorf("%s and %s must not both be set", OPERATION_ID_ENV_VAR, STEP_EXECUTION_ID_ENV_VAR)
+	}
+	if rawReplacedOperationIDs != "" && rawOperationID == "" {
+		return stepClaimingEnv{}, goerrors.Errorf("%s is set but %s is not", REPLACED_OPERATION_IDS_ENV_VAR, OPERATION_ID_ENV_VAR)
 	}
 	if rawJoinID != "" {
 		joinID, err := strconv.ParseInt(rawJoinID, 10, 64)
@@ -134,7 +147,11 @@ func readStepClaimingEnv() (stepClaimingEnv, error) {
 	if err != nil {
 		return stepClaimingEnv{}, goerrors.Errorf("%s=%q is not a uuid: %w", OPERATION_ID_ENV_VAR, rawOperationID, err)
 	}
-	env := stepClaimingEnv{mode: stepClaimingClaim, operationID: operationID}
+	replacedOperationIDs, err := parseReplacedOperationIDs(rawReplacedOperationIDs, operationID)
+	if err != nil {
+		return stepClaimingEnv{}, err
+	}
+	env := stepClaimingEnv{mode: stepClaimingClaim, operationID: operationID, replacedOperationIDs: replacedOperationIDs}
 	rawExecutorRef := os.Getenv(EXECUTOR_REF_ENV_VAR)
 	if rawExecutorRef == "" {
 		return env, nil
@@ -145,6 +162,24 @@ func readStepClaimingEnv() (stepClaimingEnv, error) {
 	}
 	env.executorRef = &rawExecutorRef
 	return env, nil
+}
+
+func parseReplacedOperationIDs(raw string, operationID uuid.UUID) ([]uuid.UUID, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var replacedOperationIDs []uuid.UUID
+	for _, rawID := range strings.Split(raw, ",") {
+		id, err := uuid.Parse(strings.TrimSpace(rawID))
+		if err != nil {
+			return nil, goerrors.Errorf("%s=%q: %q is not a uuid: %w", REPLACED_OPERATION_IDS_ENV_VAR, raw, rawID, err)
+		}
+		if id == operationID {
+			return nil, goerrors.Errorf("%s=%q contains this operation, %s", REPLACED_OPERATION_IDS_ENV_VAR, raw, operationID)
+		}
+		replacedOperationIDs = append(replacedOperationIDs, id)
+	}
+	return replacedOperationIDs, nil
 }
 
 func childProcessEnv(environ []string, stepExecutionID *int64) []string {
@@ -159,7 +194,7 @@ func (cp *YugabyteDB) stepClaimingEnabled() bool {
 	return cp.claimingEnv.mode != stepClaimingOff
 }
 
-// ChildProcessEnv returns environ for a child Voyager process: both step
+// ChildProcessEnv returns environ for a child Voyager process: the step
 // claiming vars removed, and when joinParent is set and a step execution is
 // held, VOYAGER_STEP_EXECUTION_ID set to it so the child joins.
 func (cp *YugabyteDB) ChildProcessEnv(environ []string, joinParent bool) []string {
@@ -319,11 +354,30 @@ func (cp *YugabyteDB) claimStepInTx(pool *pgxpool.Pool, migrationID uuid.UUID, s
 	}
 	defer func() { _ = tx.Rollback(context.Background()) }()
 
-	// 1. Find this command's step in the operation's plan, and check the
-	// operation belongs to the migration this export dir is for.
+	operationStepID, err := cp.findPlannedStep(ctx, tx, migrationID, step)
+	if err != nil {
+		return 0, err
+	}
+	if err := cp.closeStaleStepExecutionOfThisOperation(ctx, tx, operationStepID); err != nil {
+		return 0, err
+	}
+	if err := cp.closeStepExecutionsOfReplacedOperations(ctx, tx, migrationID, step); err != nil {
+		return 0, err
+	}
+	id, err := cp.insertStepExecution(ctx, tx, migrationID, operationStepID, step)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return id, nil
+}
+
+func (cp *YugabyteDB) findPlannedStep(ctx context.Context, tx pgx.Tx, migrationID uuid.UUID, step string) (int64, error) {
 	var operationStepID int64
 	var operationMigrationID uuid.UUID
-	err = tx.QueryRow(ctx, fmt.Sprintf(`
+	err := tx.QueryRow(ctx, fmt.Sprintf(`
 		SELECT os.id, o.migration_id
 		FROM %s os JOIN %s o ON o.id = os.operation_id
 		WHERE os.operation_id = $1 AND os.step = $2`,
@@ -339,12 +393,55 @@ func (cp *YugabyteDB) claimStepInTx(pool *pgxpool.Pool, migrationID uuid.UUID, s
 		return 0, goerrors.Errorf("operation %s belongs to migration %s, not migration %s",
 			cp.claimingEnv.operationID, operationMigrationID, migrationID)
 	}
+	return operationStepID, nil
+}
 
-	// 2. The insert is the claim. one_running_per_step allows one running step
-	// execution per (migration, step), so any running one, live or stale, makes
-	// this fail. Voyager never closes another process's step execution.
+// closeStaleStepExecutionOfThisOperation frees the step after the platform restarted
+// a killed command. Only a stale one: a fresh one may be a second live copy.
+func (cp *YugabyteDB) closeStaleStepExecutionOfThisOperation(ctx context.Context, tx pgx.Tx, operationStepID int64) error {
+	tag, err := tx.Exec(ctx, fmt.Sprintf(`
+		UPDATE %s SET status = 'failed', reason = $2, error_message = $3, finished_at = now()
+		WHERE operation_step_id = $1 AND status = 'running' AND last_heartbeat_at < now() - $4::interval`,
+		QUALIFIED_STEP_EXECUTION_TABLE_NAME),
+		operationStepID, STEP_EXECUTION_REASON_LEASE_EXPIRED,
+		"the command stopped heartbeating and never closed its step; closed when the step was run again", stepExecutionLease)
+	if err != nil {
+		return fmt.Errorf("close the stale step execution of operation %s: %w", cp.claimingEnv.operationID, err)
+	}
+	if tag.RowsAffected() > 0 {
+		log.Warnf("Closed the step execution an earlier run of operation %s left running", cp.claimingEnv.operationID)
+	}
+	return nil
+}
+
+// closeStepExecutionsOfReplacedOperations frees the step after the platform replaced
+// the operations that ran it. Fresh ones too: the platform has stopped those operations.
+func (cp *YugabyteDB) closeStepExecutionsOfReplacedOperations(ctx context.Context, tx pgx.Tx, migrationID uuid.UUID, step string) error {
+	if len(cp.claimingEnv.replacedOperationIDs) == 0 {
+		return nil
+	}
+	tag, err := tx.Exec(ctx, fmt.Sprintf(`
+		UPDATE %s se SET status = 'failed', reason = $4, error_message = $5, finished_at = now()
+		FROM %s os
+		WHERE os.id = se.operation_step_id AND os.operation_id = ANY($3)
+			AND se.migration_id = $1 AND se.step = $2 AND se.status = 'running'`,
+		QUALIFIED_STEP_EXECUTION_TABLE_NAME, QUALIFIED_OPERATION_STEP_TABLE_NAME),
+		migrationID, step, cp.claimingEnv.replacedOperationIDs, STEP_EXECUTION_REASON_OPERATION_REPLACED,
+		fmt.Sprintf("the command never closed its step; closed when operation %s replaced this one", cp.claimingEnv.operationID))
+	if err != nil {
+		return fmt.Errorf("close step %s of the operations replaced by %s: %w", step, cp.claimingEnv.operationID, err)
+	}
+	if tag.RowsAffected() > 0 {
+		log.Warnf("Closed the step execution of step %s left running by an operation that %s replaces", step, cp.claimingEnv.operationID)
+	}
+	return nil
+}
+
+// insertStepExecution is the claim: one_running_per_step allows one running step
+// execution per (migration, step), so any that is still running makes it fail.
+func (cp *YugabyteDB) insertStepExecution(ctx context.Context, tx pgx.Tx, migrationID uuid.UUID, operationStepID int64, step string) (int64, error) {
 	var id int64
-	err = tx.QueryRow(ctx, fmt.Sprintf(`
+	err := tx.QueryRow(ctx, fmt.Sprintf(`
 		INSERT INTO %s (migration_id, operation_step_id, step, executor_ref)
 		VALUES ($1, $2, $3, $4::jsonb)
 		RETURNING id`, QUALIFIED_STEP_EXECUTION_TABLE_NAME),
@@ -357,9 +454,6 @@ func (cp *YugabyteDB) claimStepInTx(pool *pgxpool.Pool, migrationID uuid.UUID, s
 	}
 	if err != nil {
 		return 0, fmt.Errorf("insert step execution: %w", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return 0, fmt.Errorf("commit: %w", err)
 	}
 	return id, nil
 }
@@ -387,7 +481,7 @@ func (cp *YugabyteDB) heartbeatStepExecution(a *stepExecution, onLost func(err e
 			log.Warnf("Heartbeat for step execution %d failed, retrying: %v", a.id, err)
 			continue
 		}
-		// No row updated: the controller closed the step execution (a cancel).
+		// No row updated: the controller (a cancel) or a later claim closed it.
 		if tag.RowsAffected() == 0 {
 			onLost(goerrors.Errorf("step %s (step execution %d) was closed by the control plane; stopping", a.step, a.id))
 			return

@@ -23,11 +23,13 @@ import (
 	"errors"
 	"net/url"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	_ "github.com/jackc/pgx/v5/stdlib"
+	"github.com/samber/lo"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -105,6 +107,7 @@ func TestStepClaiming(t *testing.T) {
 
 	t.Setenv(DB_CONN_STRING_ENV_VAR, dsn)
 	t.Setenv(OPERATION_ID_ENV_VAR, "")
+	t.Setenv(REPLACED_OPERATION_IDS_ENV_VAR, "")
 	t.Setenv(STEP_EXECUTION_ID_ENV_VAR, "")
 	t.Setenv(EXECUTOR_REF_ENV_VAR, "")
 
@@ -483,22 +486,163 @@ func TestStepClaiming(t *testing.T) {
 		assert.Equal(t, "succeeded", attempts(t, migrationID, cp.STEP_END_MIGRATION)[0].status)
 	})
 
-	t.Run("a stale attempt makes the claim fail and is left unchanged", func(t *testing.T) {
-		migrationID := uuid.New()
-		planned := plan(t, migrationID, cp.STEP_EXPORT_SCHEMA)
-		withOperation(t, planned)
-		_, err := db.Exec(`INSERT INTO voyager_core.step_execution (migration_id, operation_step_id, step, last_heartbeat_at)
-			SELECT $1, id, step, now() - interval '10 minutes' FROM voyager_core.operation_step WHERE operation_id = $2`,
-			migrationID, planned)
-		require.NoError(t, err)
+	// leaveRunning inserts the attempt a killed process of operation leaves behind.
+	leaveRunning := func(t *testing.T, migrationID, operation uuid.UUID, step string, heartbeatAge time.Duration) int64 {
+		var id int64
+		require.NoError(t, db.QueryRow(`INSERT INTO voyager_core.step_execution (migration_id, operation_step_id, step, last_heartbeat_at)
+			SELECT $1, id, step, now() - $4::interval FROM voyager_core.operation_step WHERE operation_id = $2 AND step = $3
+			RETURNING id`, migrationID, operation, step, heartbeatAge.String()).Scan(&id))
+		return id
+	}
+	const fresh, stale = 30 * time.Second, 3 * time.Minute
+	assertClosed := func(t *testing.T, got attemptRow, id int64, reason, errorMessage string) {
+		assert.Equal(t, id, got.id)
+		assert.Equal(t, "failed", got.status)
+		assert.Equal(t, reason, got.reason.String)
+		assert.Contains(t, got.errorMessage.String, errorMessage)
+		assert.True(t, got.finished)
+	}
+	assertStillRunning := func(t *testing.T, got attemptRow, id int64) {
+		assert.Equal(t, attemptRow{id: id, status: "running"}, got)
+	}
 
+	t.Run("this operation's stale attempt is closed and the step claimed", func(t *testing.T) {
+		migrationID := uuid.New()
+		operation := plan(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		killed := leaveRunning(t, migrationID, operation, cp.STEP_EXPORT_SCHEMA, stale)
+
+		withOperation(t, operation)
 		controlPlane := newControlPlane(t)
-		assert.ErrorContains(t, controlPlane.claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t)), "is already running")
+		require.NoError(t, controlPlane.claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t)))
+		got := attempts(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		require.Len(t, got, 2)
+		assertClosed(t, got[0], killed, STEP_EXECUTION_REASON_LEASE_EXPIRED, "stopped heartbeating")
+		assert.Equal(t, *controlPlane.activeStepExecutionID(), got[1].id)
+		assert.Equal(t, "running", got[1].status)
+		require.NoError(t, controlPlane.CloseStep(nil))
+	})
+
+	t.Run("this operation's fresh attempt makes the claim fail and is left unchanged", func(t *testing.T) {
+		migrationID := uuid.New()
+		operation := plan(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		live := leaveRunning(t, migrationID, operation, cp.STEP_EXPORT_SCHEMA, fresh)
+
+		withOperation(t, operation)
+		assert.ErrorContains(t, newControlPlane(t).claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t)), "is already running")
 		got := attempts(t, migrationID, cp.STEP_EXPORT_SCHEMA)
 		require.Len(t, got, 1)
-		assert.Equal(t, "running", got[0].status)
-		assert.False(t, got[0].reason.Valid)
-		assert.False(t, got[0].finished)
+		assertStillRunning(t, got[0], live)
+	})
+
+	t.Run("a replaced operation's attempt is closed however fresh, at the claimed step only", func(t *testing.T) {
+		migrationID := uuid.New()
+		replaced := plan(t, migrationID, cp.STEP_EXPORT_DATA_FROM_SOURCE, cp.STEP_IMPORT_DATA_TO_TARGET)
+		neverClaimed := plan(t, migrationID, cp.STEP_EXPORT_DATA_FROM_SOURCE)
+		exportLeft := leaveRunning(t, migrationID, replaced, cp.STEP_EXPORT_DATA_FROM_SOURCE, fresh)
+		importLeft := leaveRunning(t, migrationID, replaced, cp.STEP_IMPORT_DATA_TO_TARGET, fresh)
+
+		operation := plan(t, migrationID, cp.STEP_EXPORT_DATA_FROM_SOURCE)
+		withOperation(t, operation)
+		t.Setenv(REPLACED_OPERATION_IDS_ENV_VAR, neverClaimed.String()+","+replaced.String())
+		controlPlane := newControlPlane(t)
+		require.NoError(t, controlPlane.claimStep(migrationID, cp.STEP_EXPORT_DATA_FROM_SOURCE, neverLost(t)))
+
+		exports := attempts(t, migrationID, cp.STEP_EXPORT_DATA_FROM_SOURCE)
+		require.Len(t, exports, 2)
+		assertClosed(t, exports[0], exportLeft, STEP_EXECUTION_REASON_OPERATION_REPLACED, "operation "+operation.String()+" replaced this one")
+		assert.Equal(t, "running", exports[1].status)
+		imports := attempts(t, migrationID, cp.STEP_IMPORT_DATA_TO_TARGET)
+		require.Len(t, imports, 1)
+		assertStillRunning(t, imports[0], importLeft)
+		require.NoError(t, controlPlane.CloseStep(nil))
+	})
+
+	t.Run("an unlisted operation's attempt makes the claim fail even when stale", func(t *testing.T) {
+		migrationID := uuid.New()
+		unlisted := plan(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		left := leaveRunning(t, migrationID, unlisted, cp.STEP_EXPORT_SCHEMA, stale)
+
+		withOperation(t, plan(t, migrationID, cp.STEP_EXPORT_SCHEMA))
+		t.Setenv(REPLACED_OPERATION_IDS_ENV_VAR, uuid.NewString())
+		assert.ErrorContains(t, newControlPlane(t).claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t)), "is already running")
+		got := attempts(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		require.Len(t, got, 1)
+		assertStillRunning(t, got[0], left)
+	})
+
+	t.Run("a listed operation of another migration is left unchanged", func(t *testing.T) {
+		migrationID, otherMigration := uuid.New(), uuid.New()
+		foreign := plan(t, otherMigration, cp.STEP_EXPORT_SCHEMA)
+		left := leaveRunning(t, otherMigration, foreign, cp.STEP_EXPORT_SCHEMA, stale)
+
+		withOperation(t, plan(t, migrationID, cp.STEP_EXPORT_SCHEMA))
+		t.Setenv(REPLACED_OPERATION_IDS_ENV_VAR, foreign.String())
+		controlPlane := newControlPlane(t)
+		require.NoError(t, controlPlane.claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t)))
+		assertStillRunning(t, attempts(t, otherMigration, cp.STEP_EXPORT_SCHEMA)[0], left)
+		require.NoError(t, controlPlane.CloseStep(nil))
+	})
+
+	t.Run("a claim that fails closes nothing", func(t *testing.T) {
+		migrationID := uuid.New()
+		operation := plan(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		left := leaveRunning(t, migrationID, operation, cp.STEP_EXPORT_SCHEMA, stale)
+		withOperation(t, operation)
+		controlPlane := newControlPlane(t)
+		// The insert fails after the close: executor_ref is not JSON.
+		controlPlane.claimingEnv.executorRef = lo.ToPtr("not json")
+
+		require.ErrorContains(t, controlPlane.claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t)), "insert step execution")
+		got := attempts(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		require.Len(t, got, 1)
+		assertStillRunning(t, got[0], left)
+	})
+
+	t.Run("of two claims racing for a stale attempt, one succeeds", func(t *testing.T) {
+		migrationID := uuid.New()
+		operation := plan(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		killed := leaveRunning(t, migrationID, operation, cp.STEP_EXPORT_SCHEMA, stale)
+		withOperation(t, operation)
+		racers := []*YugabyteDB{newControlPlane(t), newControlPlane(t)}
+		errs := make([]error, len(racers))
+		var wg sync.WaitGroup
+		for i, racer := range racers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				errs[i] = racer.claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t))
+			}()
+		}
+		wg.Wait()
+
+		assert.Len(t, lo.Compact(errs), 1, "claim errors: %v", errs)
+		got := attempts(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		require.Len(t, got, 2)
+		assertClosed(t, got[0], killed, STEP_EXECUTION_REASON_LEASE_EXPIRED, "stopped heartbeating")
+		assert.Equal(t, "running", got[1].status)
+		for _, racer := range racers {
+			require.NoError(t, racer.CloseStep(nil))
+		}
+	})
+
+	t.Run("a process whose attempt a later claim closed is told to stop", func(t *testing.T) {
+		migrationID := uuid.New()
+		cutOff := plan(t, migrationID, cp.STEP_EXPORT_SCHEMA)
+		withOperation(t, cutOff)
+		lost := make(chan error, 1)
+		require.NoError(t, newControlPlane(t).claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, func(err error) { lost <- err }))
+
+		withOperation(t, plan(t, migrationID, cp.STEP_EXPORT_SCHEMA))
+		t.Setenv(REPLACED_OPERATION_IDS_ENV_VAR, cutOff.String())
+		replacement := newControlPlane(t)
+		require.NoError(t, replacement.claimStep(migrationID, cp.STEP_EXPORT_SCHEMA, neverLost(t)))
+		select {
+		case err := <-lost:
+			assert.ErrorContains(t, err, "closed by the control plane")
+		case <-time.After(15 * time.Second):
+			t.Fatal("the heartbeat did not report the closed attempt")
+		}
+		require.NoError(t, replacement.CloseStep(nil))
 	})
 
 	t.Run("a live attempt makes a second claim fail", func(t *testing.T) {

@@ -24,6 +24,6 @@ import (
 )
 
 func TestWithoutStepClaimingEnv(t *testing.T) {
-	environ := []string{"A=1", "VOYAGER_OPERATION_ID=x", "VOYAGER_STEP_EXECUTION_ID=7", "VOYAGER_OPERATION_ID_EXTRA=y"}
+	environ := []string{"A=1", "VOYAGER_OPERATION_ID=x", "VOYAGER_REPLACES_OPERATION_IDS=y", "VOYAGER_STEP_EXECUTION_ID=7", "VOYAGER_OPERATION_ID_EXTRA=y"}
 	assert.Equal(t, []string{"A=1", "VOYAGER_OPERATION_ID_EXTRA=y"}, WithoutStepClaimingEnv(environ))
 }

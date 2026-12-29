@@ -15,21 +15,30 @@ limitations under the License.
 */
 package cp
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 const (
 	OPERATION_ID_ENV_VAR = "VOYAGER_OPERATION_ID"
+	// REPLACED_OPERATION_IDS_ENV_VAR lists earlier operations that have ended, whose
+	// step executions a claim may close even when their heartbeat is fresh.
+	REPLACED_OPERATION_IDS_ENV_VAR = "VOYAGER_REPLACES_OPERATION_IDS"
 	// STEP_EXECUTION_ID_ENV_VAR is internal: Voyager sets it for its own child
 	// process, which joins the parent's step execution instead of claiming one.
 	STEP_EXECUTION_ID_ENV_VAR = "VOYAGER_STEP_EXECUTION_ID"
 )
+
+var stepClaimingEnvVars = []string{OPERATION_ID_ENV_VAR, REPLACED_OPERATION_IDS_ENV_VAR, STEP_EXECUTION_ID_ENV_VAR}
 
 // WithoutStepClaimingEnv returns environ without the step claiming variables, so
 // a child Voyager process never claims a step of its own, whatever its control plane.
 func WithoutStepClaimingEnv(environ []string) []string {
 	env := make([]string, 0, len(environ)+1)
 	for _, entry := range environ {
-		if strings.HasPrefix(entry, OPERATION_ID_ENV_VAR+"=") || strings.HasPrefix(entry, STEP_EXECUTION_ID_ENV_VAR+"=") {
+		name, _, _ := strings.Cut(entry, "=")
+		if slices.Contains(stepClaimingEnvVars, name) {
 			continue
 		}
 		env = append(env, entry)
