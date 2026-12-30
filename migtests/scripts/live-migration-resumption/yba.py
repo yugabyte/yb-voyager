@@ -165,8 +165,8 @@ class YBAClient:
             raise ValueError(f"{method} is not allowed: the shared YBA account must never delete anything")
         url = f"{self.base_url}/api/v1{path}"
         data = json.dumps(body).encode() if body is not None else None
-        # A POST is never retried: a repeated upgrade/restart would submit the task twice.
-        attempts = GET_ATTEMPTS if method == "GET" else 1
+        # A task-submitting POST is never retried: a repeated upgrade/restart would submit the task twice.
+        attempts = GET_ATTEMPTS if method == "GET" or not authenticated else 1
         can_relogin = authenticated and self._session_token is not None
         attempt = 1
         while True:
